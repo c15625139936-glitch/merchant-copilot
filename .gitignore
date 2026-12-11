@@ -29,3 +29,5 @@ venv/
 draft/
 tmp/
 !eval/adp_eval_qa20.csv
+
+!eval/report.md

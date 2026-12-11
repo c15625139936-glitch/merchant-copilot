@@ -16,6 +16,9 @@ mcp:
 	  '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"query_shop_metrics","arguments":{"shop_id":"demo-shop","days":7}}}' \
 	  | python3 mcp/server.py
 
+kb-check:
+	python3 eval/check_kb_coverage.py
+
 check:
 	python3 -m py_compile eval/run_eval.py mcp/server.py && echo "syntax ok"
 

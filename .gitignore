@@ -28,3 +28,4 @@ venv/
 # 临时
 draft/
 tmp/
+!eval/adp_eval_qa20.csv

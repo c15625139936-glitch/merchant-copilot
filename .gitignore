@@ -1,0 +1,30 @@
+# 环境与密钥
+.env
+.env.*
+*.key
+*.pem
+secrets/
+
+# 客户数据与脱敏映射表
+data/raw/
+data/mapping/
+*.csv
+!eval/golden_set.csv
+
+# 评测产物
+eval/report.md
+eval/report.json
+eval/cases/*.txt
+
+# 运行产物
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
+.idea/
+.vscode/
+
+# 临时
+draft/
+tmp/

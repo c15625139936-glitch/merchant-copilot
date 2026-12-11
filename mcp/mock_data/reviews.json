@@ -1,0 +1,29 @@
+{
+  "demo-shop": [
+    {"review_id": "R001", "sku": "CHAIR-01", "rating": 2, "category": "logistics", "severity": 2, "content_masked": "包装压塌了，椅面有划痕"},
+    {"review_id": "R002", "sku": "CHAIR-01", "rating": 1, "category": "quality", "severity": 3, "content_masked": "焊点开裂，坐上去晃"},
+    {"review_id": "R003", "sku": "CHAIR-01", "rating": 3, "category": "description", "severity": 2, "content_masked": "比图片矮一截，尺寸看着不对"},
+    {"review_id": "R004", "sku": "CHAIR-01", "rating": 2, "category": "logistics", "severity": 2, "content_masked": "到货比承诺晚四天"},
+    {"review_id": "R005", "sku": "CHAIR-02", "rating": 3, "category": "service", "severity": 1, "content_masked": "问问题两天才回"},
+    {"review_id": "R006", "sku": "CHAIR-02", "rating": 2, "category": "quality", "severity": 2, "content_masked": "布面有污渍，擦不掉"},
+    {"review_id": "R007", "sku": "CHAIR-02", "rating": 1, "category": "logistics", "severity": 3, "content_masked": "外箱破洞，零件少了两个螺丝"},
+    {"review_id": "R008", "sku": "CHAIR-02", "rating": 3, "category": "price", "severity": 1, "content_masked": "下单第二天就降价了"},
+    {"review_id": "R009", "sku": "TENT-01", "rating": 2, "category": "description", "severity": 2, "content_masked": "说是三人帐，实际两个人就挤"},
+    {"review_id": "R010", "sku": "TENT-01", "rating": 1, "category": "quality", "severity": 3, "content_masked": "第一次下雨就漏水"},
+    {"review_id": "R011", "sku": "TENT-01", "rating": 3, "category": "service", "severity": 1, "content_masked": "退货流程走了很久"},
+    {"review_id": "R012", "sku": "TENT-01", "rating": 2, "category": "logistics", "severity": 2, "content_masked": "支架在运输中弯了"},
+    {"review_id": "R013", "sku": "TENT-02", "rating": 3, "category": "price", "severity": 1, "content_masked": "运费比别家贵"},
+    {"review_id": "R014", "sku": "TENT-02", "rating": 2, "category": "description", "severity": 2, "content_masked": "颜色和详情页差别大"},
+    {"review_id": "R015", "sku": "TENT-02", "rating": 1, "category": "quality", "severity": 3, "content_masked": "拉链一拉就崩开"},
+    {"review_id": "R016", "sku": "TENT-02", "rating": 2, "category": "logistics", "severity": 2, "content_masked": "包装只有一层薄膜"},
+    {"review_id": "R017", "sku": "MAT-01", "rating": 3, "category": "service", "severity": 1, "content_masked": "客服答非所问"},
+    {"review_id": "R018", "sku": "MAT-01", "rating": 2, "category": "quality", "severity": 2, "content_masked": "用两次就起球"},
+    {"review_id": "R019", "sku": "MAT-01", "rating": 2, "category": "description", "severity": 2, "content_masked": "厚度比描述的薄"},
+    {"review_id": "R020", "sku": "MAT-01", "rating": 1, "category": "quality", "severity": 3, "content_masked": "有异味，晾了三天还在"},
+    {"review_id": "R021", "sku": "CHAIR-01", "rating": 2, "category": "logistics", "severity": 2, "content_masked": "快递不送上楼"},
+    {"review_id": "R022", "sku": "TENT-01", "rating": 3, "category": "price", "severity": 1, "content_masked": "活动价和平时差不多"},
+    {"review_id": "R023", "sku": "CHAIR-02", "rating": 2, "category": "description", "severity": 2, "content_masked": "承重没写清楚，我这体重不敢用"},
+    {"review_id": "R024", "sku": "TENT-02", "rating": 1, "category": "quality", "severity": 3, "content_masked": "地钉一掰就断"},
+    {"review_id": "R025", "sku": "MAT-01", "rating": 3, "category": "logistics", "severity": 1, "content_masked": "物流信息三天没更新"}
+  ]
+}

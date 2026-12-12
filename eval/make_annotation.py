@@ -6,14 +6,14 @@
 """
 import csv, sys
 from pathlib import Path
-import openpyxl
+sys.path.insert(0, str(Path(__file__).parent))
+from xlsx_lite import read_all
 
 def main():
     if len(sys.argv) < 2:
         sys.exit("用法：python3 eval/make_annotation.py <导出的 xlsx>")
-    wb = openpyxl.load_workbook(Path(sys.argv[1]).expanduser(), data_only=True)
-    ws = wb["执行记录"]
-    rows = list(ws.iter_rows(values_only=True))
+    sheets = read_all(Path(sys.argv[1]).expanduser())
+    rows = sheets.get("执行记录") or list(sheets.values())[-1]
     head = [str(c or "") for c in rows[0]]
 
     def col(*keys):

@@ -5,15 +5,15 @@
 """
 import sys, re
 from pathlib import Path
-import openpyxl
+sys.path.insert(0, str(Path(__file__).parent))
+from xlsx_lite import read_all
 
 FALLBACK = ("没有找到依据", "没有收录", "未收录", "无法确认依据")
 
 
 def load(path):
-    wb = openpyxl.load_workbook(path, data_only=True)
-    ws = wb["执行记录"] if "执行记录" in wb.sheetnames else wb.worksheets[-1]
-    rows = list(ws.iter_rows(values_only=True))
+    sheets = read_all(path)
+    rows = sheets.get("执行记录") or list(sheets.values())[-1]
     head = [str(c or "") for c in rows[0]]
 
     def col(*keys):

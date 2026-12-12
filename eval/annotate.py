@@ -36,6 +36,11 @@ def main():
         print(f"[{idx}/{len(todo)}] {r['id']}  裁判分 {r['judge_score']}")
         print(f"问题：{r['query']}")
         print("-" * 72)
+        if r.get("reference"):
+            print("参考答案（评分依据）：")
+            for line in textwrap.wrap(r["reference"], 74):
+                print("  " + line)
+            print("-" * 72)
         print("裁判理由：" + textwrap.shorten(r["judge_reason"], 260))
         print("-" * 72)
         print("应用回复：")

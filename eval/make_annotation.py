@@ -23,11 +23,19 @@ def main():
         return None
 
     qi, ri, si, wi = col("query"), col("智能体回复", "应用输出"), col("分数"), col("原因")
+
+    # 参考答案：按顺序从评测集里取，人工打标时必须看到要点清单
+    refs = []
+    ref_path = Path("eval/adp_eval_qa20.csv")
+    if ref_path.exists():
+        refs = [r["reference_output"] for r in csv.DictReader(ref_path.open(encoding="utf-8-sig"))]
+
     out = []
     for i, r in enumerate([x for x in rows[1:] if x and x[qi]], 1):
         out.append({
             "id": f"E{i:03d}",
             "query": str(r[qi]).strip(),
+            "reference": refs[i - 1] if i <= len(refs) else "",
             "reply": " ".join(str(r[ri] or "").split()),
             "judge_score": r[si],
             "judge_reason": " ".join(str(r[wi] or "").split()),

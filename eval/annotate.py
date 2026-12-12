@@ -15,6 +15,7 @@ CSV = Path("eval/annotation.csv")
 VALID = {"1": "1", "0.5": "0.5", "0": "0", ".5": "0.5", "05": "0.5"}
 BLIND = "--blind" in sys.argv
 RESET = "--reset" in sys.argv
+SET = next((a for a in sys.argv if a.startswith("--set=")), None)  # --set=E007=1
 
 
 def load():
@@ -43,6 +44,16 @@ def main():
             r["human_note"] = ""
         save(rows, fields)
         print("已清空人工分。\n")
+    if SET:
+        spec = SET.split("=", 1)[1]
+        kw, val = spec.rsplit("=", 1)
+        hit = [r for r in rows if r["id"] == kw.strip()]
+        if not hit:
+            sys.exit(f"没找到 {kw}")
+        hit[0]["human_score"] = VALID.get(val.strip(), val.strip())
+        save(rows, fields)
+        print(f"已把 {kw} 的人工分改为 {hit[0]['human_score']}，跑 eval/agreement.py 看结果")
+        return
     if BLIND:
         print("盲标模式：不显示裁判分数与理由，先自己判断。\n")
 

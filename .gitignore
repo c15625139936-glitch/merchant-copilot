@@ -9,7 +9,10 @@ secrets/
 data/raw/
 data/mapping/
 *.csv
+# 评测集白名单：只有这三个 csv 入库，其余 csv 一律忽略
 !eval/golden_set.csv
+!eval/adp_eval_qa20.csv
+!eval/adp_eval_real5.csv
 
 # 评测产物
 eval/report.md
@@ -28,6 +31,5 @@ venv/
 # 临时
 draft/
 tmp/
-!eval/adp_eval_qa20.csv
 
 !eval/report.md

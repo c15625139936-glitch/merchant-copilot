@@ -7,6 +7,9 @@
 import csv, sys, textwrap
 from pathlib import Path
 
+BLIND = "--blind" in sys.argv      # 盲标模式：不显示裁判分与理由
+RESET = "--reset" in sys.argv      # 清空已填的人工分
+
 CSV = Path("eval/annotation.csv")
 VALID = {"1": "1", "0.5": "0.5", "0": "0", ".5": "0.5", "05": "0.5"}
 
@@ -25,6 +28,14 @@ def save(rows, fields):
 
 def main():
     rows, fields = load()
+    if RESET:
+        for r in rows:
+            r["human_score"] = ""
+            r["human_note"] = ""
+        save(rows, fields)
+        print("已清空人工分，重新开始。\n")
+    if BLIND:
+        print("盲标模式：不显示裁判分数与理由，先自己判断，避免被带跑。\n")
     todo = [r for r in rows if not r["human_score"].strip()]
     if not todo:
         print("全部填完了，跑 python3 eval/agreement.py")
@@ -33,15 +44,17 @@ def main():
 
     for idx, r in enumerate(todo, 1):
         print("=" * 72)
-        print(f"[{idx}/{len(todo)}] {r['id']}  裁判分 {r['judge_score']}")
+        head = f"[{idx}/{len(todo)}] {r['id']}"
+        print(head if BLIND else f"{head}  裁判分 {r['judge_score']}")
         print(f"问题：{r['query']}")
         print("-" * 72)
         if r.get("reference"):
             print("参考答案（评分依据）：")
             for line in textwrap.wrap(r["reference"], 74):
                 print("  " + line)
+            if not BLIND:
             print("-" * 72)
-        print("裁判理由：" + textwrap.shorten(r["judge_reason"], 260))
+            print("裁判理由：" + textwrap.shorten(r["judge_reason"], 260))
         print("-" * 72)
         print("应用回复：")
         for line in textwrap.wrap(r["reply"], 74)[:26]:

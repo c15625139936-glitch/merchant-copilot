@@ -57,10 +57,11 @@ def main():
         sys.exit("缺少 AppKey")
     print("AppKey 长度：%d，首字符 %s，末字符 %s"
           % (len(key), key[0], key[-1]))
-    if not (8 <= len(key) <= 64):
-        print("！长度 %d 超出正常范围（AppKey 通常 8-64 位）。" % len(key))
-        print("  多半是把整行表格/链接一起复制进来了，请点表格最右侧的「复制」按钮重来。")
-        print("  正常 key 以 Q 开头、以 d 结尾。已中止，未消耗 PU。")
+    import re
+    if len(key) < 16 or len(key) > 512 or not re.fullmatch(r"[A-Za-z0-9_\-]+", key):
+        print("！这串不像 AppKey（%d 位，含非法字符）。" % len(key))
+        print("  正常 AppKey 是 143 位左右的字母数字串，以 Q 开头、以 d 结尾。")
+        print("  常见误粘：把终端命令或体验页链接复制进来了。已中止，未消耗 PU。")
         return
 
     cases = []

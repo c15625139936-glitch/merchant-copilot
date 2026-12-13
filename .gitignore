@@ -13,6 +13,7 @@ data/mapping/
 !eval/golden_set.csv
 !eval/adp_eval_qa20.csv
 !eval/adp_eval_real5.csv
+!eval/adp_eval_app2.csv
 
 # 评测产物
 eval/report.md

@@ -28,9 +28,9 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     os.chdir(root)
 
-    key = os.environ.get("ADP_APP_KEY", "").strip()
+    key = read_key()
     if not key:
-        sys.exit("缺少 AppKey：用 ADP_APP_KEY=xxx 传入")
+        sys.exit("缺少 AppKey：ADP_APP_KEY=xxx python3 ..., 或把 key 写进仓库根目录 .adp_key")
 
     idx = int(sys.argv[1]) if len(sys.argv) > 1 else 0
     rows = list(csv.DictReader(io.open("eval/adp_eval_app2.csv", encoding="utf-8-sig")))

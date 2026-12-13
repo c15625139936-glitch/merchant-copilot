@@ -39,6 +39,17 @@ def new_id():
     return str(uuid.uuid4())
 
 
+def read_key():
+    """优先取环境变量 ADP_APP_KEY，其次读仓库根目录的 .adp_key（已 gitignore）。"""
+    k = os.environ.get("ADP_APP_KEY", "").strip()
+    if k:
+        return k
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".adp_key")
+    if os.path.exists(p):
+        return io.open(p, encoding="utf-8").read().strip()
+    return ""
+
+
 def build_payload(app_key, text, conv_id, req_id):
     return {
         "RequestId": req_id,
@@ -118,7 +129,7 @@ def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     os.chdir(root)
 
-    app_key = os.environ.get("ADP_APP_KEY", "").strip()
+    app_key = read_key()
     in_path = os.environ.get("ADP_IN") or "eval/adp_eval_app2.csv"
     out_path = os.environ.get("ADP_OUT") or "eval/app2_api_raw.csv"
     dry = os.environ.get("ADP_DRY") == "1"
@@ -135,7 +146,7 @@ def main():
         return
 
     if not app_key:
-        sys.exit("缺少 AppKey：用 ADP_APP_KEY=xxx 传入")
+        sys.exit("缺少 AppKey：ADP_APP_KEY=xxx python3 ..., 或把 key 写进仓库根目录 .adp_key")
 
     out = io.open(out_path, "w", encoding="utf-8-sig", newline="")
     w = csv.writer(out)

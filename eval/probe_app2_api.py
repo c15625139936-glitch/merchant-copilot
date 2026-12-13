@@ -52,9 +52,9 @@ def base(key, text, visitor="100015179581"):
 
 
 def main():
-    key = os.environ.get("ADP_APP_KEY", "").strip()
+    key = read_key()
     if not key:
-        sys.exit("缺少 AppKey")
+        sys.exit("缺少 AppKey：ADP_APP_KEY=xxx python3 ..., 或把 key 写进仓库根目录 .adp_key")
     print("AppKey 长度：%d，首字符 %s，末字符 %s"
           % (len(key), key[0], key[-1]))
     import re

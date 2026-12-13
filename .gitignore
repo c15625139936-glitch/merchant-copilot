@@ -34,3 +34,6 @@ draft/
 tmp/
 
 !eval/report.md
+
+# 本地 ADP AppKey，勿提交
+.adp_key

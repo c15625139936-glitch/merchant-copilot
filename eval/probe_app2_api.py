@@ -9,6 +9,7 @@
     ADP_APP_KEY=你的AppKey python3 eval/probe_app2_api.py
 """
 
+import io
 import json
 import os
 import sys
@@ -17,6 +18,17 @@ import urllib.request
 import uuid
 
 URL = "https://wss.lke.cloud.tencent.com/adp/v2/chat"
+
+
+def read_key():
+    """优先取环境变量 ADP_APP_KEY，其次读仓库根目录的 .adp_key（已 gitignore）。"""
+    k = os.environ.get("ADP_APP_KEY", "").strip()
+    if k:
+        return k
+    p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".adp_key")
+    if os.path.exists(p):
+        return io.open(p, encoding="utf-8").read().strip()
+    return ""
 
 
 def post(payload, timeout=120):

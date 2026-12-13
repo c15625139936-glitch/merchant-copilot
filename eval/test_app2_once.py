@@ -21,7 +21,7 @@ import urllib.request
 import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from run_app2_via_api import build_payload, URL  # noqa: E402
+from run_app2_via_api import build_payload, read_key, URL  # noqa: E402
 
 
 def main():

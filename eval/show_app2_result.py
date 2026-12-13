@@ -59,7 +59,7 @@ def main():
     for i, r in enumerate(rows, 1):
         rp = r["response"]
         hit = sum(1 for s in SECTIONS if s in rp)
-        print("A2%-3d %6d %8s" % (i, len(rp), "%d/5" % hit))
+        print("A2%02d %6d %8s" % (i, len(rp), "%d/5" % hit))
 
 
 if __name__ == "__main__":

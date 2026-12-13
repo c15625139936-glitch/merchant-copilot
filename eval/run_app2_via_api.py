@@ -46,7 +46,14 @@ def read_key():
         return k
     p = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".adp_key")
     if os.path.exists(p):
-        return io.open(p, encoding="utf-8").read().strip()
+        v = io.open(p, encoding="utf-8").read().strip()
+        import re
+        if len(v) < 16 or not re.fullmatch(r"[A-Za-z0-9_\-]+", v):
+            print("！.adp_key 内容不像 AppKey（%d 位，开头「%s」）。" % (len(v), v[:12]))
+            print("  大概又把别的命令或链接存进去了。请重新写入：")
+            print("  pbpaste > ~/merchant-copilot/.adp_key   # 先点网页上 key 右侧的「复制」")
+            return ""
+        return v
     return ""
 
 

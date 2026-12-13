@@ -57,8 +57,11 @@ def main():
         sys.exit("缺少 AppKey")
     print("AppKey 长度：%d，首字符 %s，末字符 %s"
           % (len(key), key[0], key[-1]))
-    if len(key) < 8:
-        print("！长度异常，可能没粘贴成功")
+    if not (8 <= len(key) <= 64):
+        print("！长度 %d 超出正常范围（AppKey 通常 8-64 位）。" % len(key))
+        print("  多半是把整行表格/链接一起复制进来了，请点表格最右侧的「复制」按钮重来。")
+        print("  正常 key 以 Q 开头、以 d 结尾。已中止，未消耗 PU。")
+        return
 
     cases = []
 

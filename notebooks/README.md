@@ -36,7 +36,7 @@ Kernel → Restart Kernel and Run All Cells
 
 ## 三个练习的参考方向
 
-1. **退款率最高的是 CUP-02**（第二周接近 18%）。做法：把 `summarize` 套在 `df.groupby('sku')` 上转成 DataFrame，按 `退款率%` 排序。
+1. **退款率最高的是 CUP-02**：单 SKU 从 8.24% 涨到 33.73%（整体从 8.48% 涨到 17.13%，两个口径别混）。做法：把 `summarize` 套在 `df.groupby('sku')` 上转成 DataFrame，按 `退款率%` 排序。
 2. **柱状图**：`gmv` 透视表直接 `.plot(kind='bar')`，注意字体设置要在画图之前，且去掉 `环比%` 列再画。
 3. **分歧清单**：`ann['diff'] = ann.judge_score - ann.human_score`，`ann[ann['diff'].abs() >= 0.3]` 只剩 1 条（E003，平台 0.5 / 人工 0）。
 

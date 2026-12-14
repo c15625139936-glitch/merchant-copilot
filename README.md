@@ -42,6 +42,8 @@
 
 ```
 docs/     方案书、选型卡、评测方案、合规清单、报价单
+scripts/  不耗额度的本地脚本（周报生成器等）
+outbox/   脚本产出的交付物，不进版本库
 prompts/  四个应用的系统提示词；`prompts/app3-paste/` 为应用 3 去掉文件说明的纯提示词版，直接粘进 ADP
 eval/     50 条黄金集 + 跑分脚本（stdlib，不装依赖也能跑）
 notebooks/ 复盘用的 Jupyter 笔记本（经营数据 13 步全流程，读 eval/ 里的真实数据）

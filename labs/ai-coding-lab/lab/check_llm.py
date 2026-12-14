@@ -34,8 +34,14 @@ def api(path, payload=None, timeout=60):
         headers={"Content-Type": "application/json",
                  "Authorization": f"Bearer {os.getenv('LLM_API_KEY', 'ollama')}"},
         method="POST" if data else "GET")
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.loads(r.read().decode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+    except urllib.error.HTTPError as e:
+        # 关键：把响应体读出来。400/404 的真实原因几乎都在 body 里，
+        # 只打印状态码等于什么都没说。
+        body = e.read().decode("utf-8", "replace").strip()
+        raise RuntimeError(f"HTTP {e.code} — {body[:600]}") from None
 
 
 def main():
@@ -46,6 +52,9 @@ def main():
         models = [m["id"] for m in api("/models")["data"]]
     except urllib.error.URLError as e:
         print(f"✗ 连不上端点：{e}\n  → Ollama 没启动？试：brew services restart ollama")
+        return 1
+    except RuntimeError as e:
+        print(f"✗ 取模型列表失败：{e}")
         return 1
     print("✓ 端点活着")
     print("  可用模型：" + ", ".join(models) if models else "  （一个都没有）")
@@ -62,6 +71,12 @@ def main():
             "messages": [{"role": "user", "content": PROBE}],
             "temperature": 0, "max_tokens": 200,
         }, timeout=180)["choices"][0]["message"]["content"] or ""
+    except RuntimeError as e:
+        print(f"✗ 推理失败：{e}")
+        print("  → 400 且 body 里有 unsupported / does not support 之类字样，")
+        print("    说明这个模型不是 chat 模型（embedding / rerank / 纯生成都不是 chat）。")
+        print("  → 查能力：ollama show <模型名>    capabilities 里要有 \"completion\"")
+        return 1
     except urllib.error.URLError as e:
         print(f"✗ 推理失败：{e}")
         return 1

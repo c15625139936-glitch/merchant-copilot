@@ -41,3 +41,6 @@ tmp/
 # 本地 ADP AppKey，勿提交
 .adp_key
 !eval/app2_api_raw.csv
+
+# 脚本产出的交付物，不进版本库
+outbox/

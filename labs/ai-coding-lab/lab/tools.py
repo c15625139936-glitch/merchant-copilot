@@ -7,6 +7,7 @@
 """
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 MAX_OUT = 3200          # 单次工具输出上限（字符）
@@ -95,7 +96,7 @@ class Tools:
 
     # --- 工具 4：只允许跑 pytest（权限最小化） ---
     def run_tests(self, path: str = "tests") -> str:
-        cmd = ["python", "-m", "pytest", "-q", "--no-header",
+        cmd = [sys.executable, "-m", "pytest", "-q", "--no-header",
                "-p", "no:cacheprovider", path]
         try:
             r = subprocess.run(cmd, cwd=self.root, capture_output=True,

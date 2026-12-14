@@ -6,6 +6,7 @@
 原因：任何本地小模型都能跑，出问题一眼能看出来。换成原生 tool calling
 将是你在 P2 阶段要做的第一个消融实验。
 """
+import ast
 import json
 import re
 import sys
@@ -13,8 +14,12 @@ from pathlib import Path
 
 from tools import Tools, clip
 
-TOOL_RE = re.compile(r"<tool>\s*(\{.*?\})\s*</tool>", re.S)
-FINAL_RE = re.compile(r"<final>(.*?)</final>", re.S)
+# 宽容解析：`<tool >`、`</ tool >`、大小写、标签里带属性都认。
+# 严格到连一个空格都不放过，只会把模型逼进"格式不对"的死循环。
+TAG_RE = re.compile(r"<\s*tool\b[^>]*>([\s\S]*?)<\s*/\s*tool\s*>", re.I)
+FINAL_RE = re.compile(r"<\s*final\s*>(.*?)<\s*/\s*final\s*>", re.S | re.I)
+FMT_HINT = ('正确格式就这一行，别加别的字符：\n'
+            '<tool>{"name": "read_file", "args": {"path": "money.py"}}</tool>')
 
 SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根目录：{root}
 
@@ -41,6 +46,30 @@ SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根�
 回复格式（只说这一件事，不要解释）：
 <tool>{{"name": "read_file", "args": {{"path": "x.py"}}}}</tool>
 """
+
+
+def extract_tool(out: str):
+    """返回 (spec, 错误说明)。错误说明里必须写清「我到底收到了什么」——
+    否则模型不知道自己跟规则的差在哪，只会原样重发。"""
+    m = TAG_RE.search(out)
+    if not m:
+        return None, ("我没有找到 <tool>…</tool> 标签。"
+                      f"我收到的原文（前 240 字）：\n{out.strip()[:240]!r}")
+    raw = m.group(1).strip().strip("`").strip()
+    if raw.lower().startswith("json"):
+        raw = raw[4:].strip()
+    spec = None
+    try:
+        spec = json.loads(raw)
+    except json.JSONDecodeError as e:
+        try:
+            spec = ast.literal_eval(raw)      # 容忍单引号 / True / None 这类写法
+        except Exception:
+            return None, (f"标签有了，但里面不是合法 JSON（{e.msg}，位置 {e.pos}）。"
+                          f"我收到的：{raw[:240]!r}")
+    if not isinstance(spec, dict):
+        return None, f"里面必须是单层 JSON 对象，我收到的是 {type(spec).__name__}"
+    return spec, ""
 
 
 def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
@@ -111,6 +140,7 @@ class Agent:
                     {"role": "user", "content": task}]
         self.trace = []
         last_sig = None
+        bad_out = ""
         seen_calls: dict[str, int] = {}
 
         for turn in range(1, self.max_turns + 1):
@@ -124,38 +154,39 @@ class Agent:
                 return {"ok": True, "turns": turn,
                         "final": m_final.group(1).strip()}
 
-            m_tool = TOOL_RE.search(out)
-            if not m_tool:
-                obs = ("ERROR: 格式不对。必须输出一个 "
-                       '<tool>{"name": "...", "args": {...}}</tool>'
-                       " 或 <final>done</final>。")
+            spec, perr = extract_tool(out)
+            if perr:
+                # 关键：报错必须把"我到底收到了什么"还给模型。
+                # 只说"格式不对"，模型永远不知道自己和规则的差在哪，
+                # 会一直原样重发——t2 上它就这样连发了 17 遍。
+                if out.strip() and out.strip() == bad_out:
+                    obs = ("ERROR: 你这一轮发的文本和上一轮一字不差，它仍然不合格式，"
+                           "重发不会改变结果。停止重发，只输出下面这一行：\n" + FMT_HINT)
+                else:
+                    obs = f"ERROR: 格式不对。{perr}\n{FMT_HINT}"
+                bad_out = out.strip()
             else:
-                spec = None
-                try:
-                    spec = json.loads(m_tool.group(1))
-                except json.JSONDecodeError as e:
-                    obs = f"ERROR: JSON 解析失败：{e}"
-                if spec is not None:
-                    sig = json.dumps(spec, sort_keys=True, ensure_ascii=False)
-                    target = (spec.get("args") or {}).get("path", "目标文件")
-                    # 打转闸：① 上一轮完全一样；② 对文件做过的同一个 edit 又来一次。
-                    # ② 专门抓 A→B→A→B 振荡——它在两个写法之间来回换，每次都不同，
-                    # 所以只查"连续相同"抓不到，必须记住走过哪些状态。
-                    if sig == last_sig or (spec.get("name") == "edit_file"
-                                           and sig in seen_calls):
-                        why = ("它和你上一轮发出的完全一样"
-                               if sig == last_sig else
-                               f"它和你在第 {seen_calls[sig]} 轮发出的 edit_file 完全一样")
-                        obs = (f"ERROR: 这个调用被拦下、没有执行——{why}。\n"
-                               "你在几个状态之间来回摆，说明这条思路永远过不了这组测试。"
-                               "继续微调同一行没有意义。下一步二选一：\n"
-                               f"  ① read_file {target} 或 tests/ 下对应测试，"
-                               "看断言到底要求什么（期望值 vs 实际值）；\n"
-                               "  ② 换一个实现方式（换 API / 换数据类型）再试。")
-                    else:
-                        seen_calls[sig] = turn
-                        last_sig = sig
-                        obs = self.dispatch(spec)
+                bad_out = ""
+                sig = json.dumps(spec, sort_keys=True, ensure_ascii=False)
+                target = (spec.get("args") or {}).get("path", "目标文件")
+                # 打转闸：① 上一轮完全一样；② 对文件做过的同一个 edit 又来一次。
+                # ② 专门抓 A→B→A→B 振荡——它在两个写法之间来回换，每次都不同，
+                # 所以只查"连续相同"抓不到，必须记住走过哪些状态。
+                if sig == last_sig or (spec.get("name") == "edit_file"
+                                       and sig in seen_calls):
+                    why = ("它和你上一轮发出的完全一样"
+                           if sig == last_sig else
+                           f"它和你在第 {seen_calls[sig]} 轮发出的 edit_file 完全一样")
+                    obs = (f"ERROR: 这个调用被拦下、没有执行——{why}。\n"
+                           "你在几个状态之间来回摆，说明这条思路永远过不了这组测试。"
+                           "继续微调同一行没有意义。下一步二选一：\n"
+                           f"  ① read_file {target} 或 tests/ 下对应测试，"
+                           "看断言到底要求什么（期望值 vs 实际值）；\n"
+                           "  ② 换一个实现方式（换 API / 换数据类型）再试。")
+                else:
+                    seen_calls[sig] = turn
+                    last_sig = sig
+                    obs = self.dispatch(spec)
 
             self.trace.append({"turn": turn, "type": "observation", "text": obs})
             if self.verbose:

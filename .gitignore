@@ -9,7 +9,9 @@ secrets/
 data/raw/
 data/mapping/
 *.csv
-# 评测集白名单：只有这三个 csv 入库，其余 csv 一律忽略
+# 评测集白名单：以下 csv 入库，其余 csv 一律忽略
+# playbook/plays.csv 是人工维护的台账，不是数据产物，必须入库
+!playbook/plays.csv
 !eval/golden_set.csv
 !eval/adp_eval_qa20.csv
 !eval/adp_eval_real5.csv

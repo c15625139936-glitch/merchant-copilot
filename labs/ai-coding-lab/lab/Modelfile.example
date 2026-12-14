@@ -1,0 +1,8 @@
+FROM ./models/qwen2.5-coder-7b-instruct-q4_k_m.gguf
+
+# 关键：Ollama 默认上下文只有几千 token，agent 一轮 read_file 就可能顶满，
+# 超了会被静默截断——你会看到模型"忘了任务"，而日志里什么报错都没有。
+PARAMETER num_ctx 16384
+
+PARAMETER temperature 0.2
+PARAMETER repeat_penalty 1.05

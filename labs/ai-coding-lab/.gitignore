@@ -1,3 +1,7 @@
 sandbox/
 results.jsonl
 trace.json
+
+# 本地模型与派生模型定义（4.7GB，绝不入库）
+models/
+Modelfile

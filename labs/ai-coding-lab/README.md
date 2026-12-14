@@ -8,13 +8,15 @@
 ```
 ai-coding-lab/
 ├── lab/
-│   ├── agent.py       # agent 主循环（文本协议 + 上下文压缩）
-│   ├── tools.py       # 四个工具：read_file / edit_file / search / run_tests
-│   ├── evalrun.py     # 评测器：fail_to_pass + pass_to_pass + trace 落盘
-│   └── tasks.json     # 5 个任务，各自对应一个真实小 bug
-├── fixtures/repo/     # 靶场仓库（含 5 个 bug + 1 个基线绿文件）
-├── sandbox/           # 运行时生成：每个任务的隔离副本 + trace.json
-└── results.jsonl      # 运行时生成：每次评测一行
+│   ├── agent.py            # agent 主循环（文本协议 + 上下文压缩）
+│   ├── tools.py            # 四个工具：read_file / edit_file / search / run_tests
+│   ├── evalrun.py          # 评测器：fail_to_pass + pass_to_pass + trace 落盘
+│   ├── check_llm.py        # 模型体检：端点 / 模型 / 协议 / 上下文
+│   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
+│   └── tasks.json          # 5 个任务，各自对应一个真实小 bug
+├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
+├── sandbox/                # 运行时生成：每个任务的隔离副本 + trace.json
+└── results.jsonl           # 运行时生成：每次评测一行
 ```
 
 ## 安装
@@ -24,23 +26,58 @@ python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-模型（二选一）：
+## 模型接入（三选一，先跑体检再评测）
 
 ```bash
-# A. Ollama
-brew install ollama && brew services start ollama
-ollama pull qwen2.5-coder:7b-instruct
-
-# B. MLX（Apple Silicon 原生，若 Ollama 太慢）
-pip install mlx-lm
-mlx_lm.server --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit --port 8080
-# 然后 LLM_BASE_URL=http://127.0.0.1:8080/v1
+python lab/check_llm.py          # 30 秒：端点活着吗、模型在不在、会不会说我们的协议
 ```
+
+### A. 直连拉取（有代理时必须先放行）
+
+```bash
+ollama pull qwen2.5-coder:7b-instruct
+```
+
+如果报 `redirect target not allowed ... resolves to non-public 198.18.0.x`，
+说明代理的 fake-ip 把 Cloudflare 存储域名解析成了假 IP。给这些域名加 DIRECT 直连规则：
+
+```
+*.ollama.ai
+*.ollama.com
+*.cloudflarestorage.com
+```
+
+### B. ModelScope 镜像 + GGUF 导入（国内最稳，不依赖翻墙）
+
+实测 4.68GB 在国内直连约 50 秒下完。
+
+```bash
+pip install -U modelscope
+modelscope download --model Qwen/Qwen2.5-Coder-7B-Instruct-GGUF \
+  --include "*q4_k_m.gguf" --local_dir ./models
+
+cp lab/Modelfile.example Modelfile
+ollama create qwen2.5-coder:7b -f Modelfile
+ollama run qwen2.5-coder:7b "回复 ok"
+```
+
+### C. 先用已有模型跑通链路
+
+```bash
+LLM_MODEL=你本地已有的模型id python lab/check_llm.py
+LLM_MODEL=你本地已有的模型id python lab/evalrun.py --task t1_textstat --verbose
+```
+
+### num_ctx 是隐形杀手
+
+Ollama 默认上下文只有几千 token，agent 一轮 `read_file` 就可能顶满。
+超出部分会被 **静默截断**——你会看到模型"忘了任务"，而日志里一个报错都没有。
+所有自建模型都按 `lab/Modelfile.example` 设置 `num_ctx 16384`。
 
 ## 跑起来
 
 ```bash
-# 冒烟：单个任务
+# 冒烟：单个任务 + 看全程对话
 python lab/evalrun.py --task t1_textstat --verbose
 
 # 全量 5 个任务
@@ -57,6 +94,7 @@ python lab/evalrun.py --runs 3
 3. **判分前强制还原 `tests/`**：agent 改测试作弊一律无效。
 
 基线绿名单是运行时算出来的，不是写死的——这就是真实基准里 PASS_TO_PASS 的来源。
+基线全红的项目没有回归信号，这本身也是一个评测结论。
 
 ## 看结果
 
@@ -76,5 +114,6 @@ python lab/evalrun.py --runs 3
 
 ## 注意
 
-- 靶场里的 bug 是刻意植入的，**不要**用它练习"修复生产代码"以外的用途。
-- 本地 7B 模型在 5 个任务上大概率拿不到满分，**这是正常的**。你的目标不是刷到 100%，而是让分数随你的每一次改动单调上升。
+- 靶场里的 bug 是刻意植入的，只用于练习"定位 → 修复 → 验证"这个闭环。
+- 本地 7B 模型在 5 个任务上大概率拿不到满分，**这是正常的**。
+  你的目标不是刷到 100%，而是让分数随你的每一次改动单调上升。

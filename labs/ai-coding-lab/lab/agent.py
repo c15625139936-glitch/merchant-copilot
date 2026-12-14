@@ -70,7 +70,7 @@ def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
 class Agent:
     def __init__(self, root, model="qwen2.5-coder:7b-instruct",
                  base_url="http://127.0.0.1:11434/v1", api_key="ollama",
-                 max_turns=40, budget=24000, verbose=True):
+                 max_turns=24, budget=24000, verbose=True):
         from openai import OpenAI  # 延迟导入，方便离线 mock 测试
         self.root = Path(root).resolve()
         self.tools = Tools(self.root)
@@ -110,6 +110,7 @@ class Agent:
         messages = [{"role": "system", "content": sys_msg},
                     {"role": "user", "content": task}]
         self.trace = []
+        last_sig = None
 
         for turn in range(1, self.max_turns + 1):
             out = self.chat(messages)
@@ -128,11 +129,25 @@ class Agent:
                        '<tool>{"name": "...", "args": {...}}</tool>'
                        " 或 <final>done</final>。")
             else:
+                spec = None
                 try:
                     spec = json.loads(m_tool.group(1))
-                    obs = self.dispatch(spec)
                 except json.JSONDecodeError as e:
                     obs = f"ERROR: JSON 解析失败：{e}"
+                if spec is not None:
+                    sig = json.dumps(spec, sort_keys=True, ensure_ascii=False)
+                    if sig == last_sig:
+                        # 循环闸：同一条调用重复发出，不执行。
+                        # 小模型卡住时的典型表现——它以为在推进，其实在复读。
+                        target = (spec.get("args") or {}).get("path", "目标文件")
+                        obs = ("ERROR: 你连续两次发出了完全相同的调用，系统没有执行它。"
+                               "重复同一个动作，结果不会变——说明你对文件内容的记忆"
+                               "和磁盘上的真实内容已经不一致了。\n"
+                               f"下一步只能做一件事：read_file {target}，"
+                               "看你【此刻】拿到的内容，再决定改什么。")
+                    else:
+                        last_sig = sig
+                        obs = self.dispatch(spec)
 
             self.trace.append({"turn": turn, "type": "observation", "text": obs})
             if self.verbose:
@@ -143,4 +158,18 @@ class Agent:
                              "content": f"<observation>\n{obs}\n</observation>"})
             messages = compact(messages, self.budget)
 
-        return {"ok": False, "turns": self.max_turns, "final": "MAX_TURNS"}
+        return {"ok": False, "turns": self.max_turns, "final": self.diagnosis()}
+
+    def diagnosis(self) -> str:
+        """撞上限时给一句归因，否则 40 分钟只换来一个 FAIL，没法复盘。"""
+        bad = []
+        for p in sorted(self.root.rglob("*.py")):
+            if ".git" in p.parts or "__pycache__" in p.parts:
+                continue
+            try:
+                compile(p.read_text(), str(p), "exec")
+            except SyntaxError as e:
+                bad.append(f"{p.relative_to(self.root)}:{e.lineno} {e.msg}")
+        if bad:
+            return "MAX_TURNS（工作区仍有语法错误：" + "；".join(bad) + "）"
+        return "MAX_TURNS（文件都能编译，是逻辑没改对，不是语法问题）"

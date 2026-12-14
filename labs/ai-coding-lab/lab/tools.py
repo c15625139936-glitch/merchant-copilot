@@ -24,6 +24,39 @@ def clip(text: str, limit: int = MAX_OUT) -> str:
     return f"{head}\n...[已省略 {len(text) - limit} 字符]...\n{tail}"
 
 
+def _syntax_error(p: Path) -> str:
+    """写后校验：能不能编译。返回空串表示通过。
+
+    这是 harness 最便宜的一道闸——compile() 在进程内，微秒级，
+    但能挡住"编辑成功了、文件却跑不起来"这种最致命的中间态。
+    """
+    try:
+        compile(p.read_text(), str(p), "exec")
+        return ""
+    except SyntaxError as e:
+        bad = (e.text or "").rstrip()
+        return (f"  第 {e.lineno} 行：{e.msg}\n"
+                f"  出错行：{bad!r}\n"
+                f"  → 最常见原因：old 只匹配到行内片段，而 new 是整行以上的代码，"
+                f"导致新行没有缩进。")
+
+
+def _classify_exit(code: int, out: str) -> str:
+    """给 pytest 的失败分级。7B 分不清「测试红了」和「测试根本没跑起来」，
+    这一行前缀就是替它分的。"""
+    if code == 0:
+        return ""
+    if code == 2 or "ERROR collecting" in out:
+        key = [l for l in out.splitlines()
+               if l.startswith("E   ") or "Error" in l][:4]
+        return ("❗【import/语法阶段就崩了】exit=2：测试连加载都没完成，"
+                "这不是测试失败。先修文件本身的语法/导入，别去改业务逻辑。\n"
+                + ("关键报错：\n" + "\n".join(key) + "\n" if key else ""))
+    if code == 4:
+        return "❗exit=4：pytest 用法错误，检查 path 参数。\n"
+    return "❗【测试跑起来了，但有失败】只看第一条 FAILURES 的断言，一次只改一处。\n"
+
+
 class Tools:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
@@ -67,6 +100,16 @@ class Tools:
             return (f"ERROR: old 匹配到 {hits} 处，必须唯一。"
                     "请把上下文多带几行，让这段文本在全文件里只出现一次。")
         p.write_text(src.replace(old, new, 1))
+        err = _syntax_error(p)
+        if err:
+            # 回滚：宁可"没改"，也不能留一个跑不起来的文件。
+            # 一个语法坏掉的文件会让后续所有 run_tests 都变成 ERROR collecting，
+            # 模型读不懂这个信号，就会在原地打转几十轮。
+            p.write_text(src)
+            return (f"ERROR: 这次替换会让 {p.name} 出现语法错误，已自动回滚（文件等于没改）。\n"
+                    f"{err}\n"
+                    f"请先 read_file {path} 看真实内容，"
+                    f"再用【带缩进的整行】做 old 重新替换。")
         return f"OK: 已替换 {path} 中 1 处。文件现在共 {len(p.read_text().splitlines())} 行。"
 
     # --- 工具 3：正则搜索，返回 文件:行号:内容 ---
@@ -103,7 +146,9 @@ class Tools:
                                text=True, timeout=180)
         except subprocess.TimeoutExpired:
             return "ERROR: pytest 超时（180s）"
-        body = f"$ {' '.join(cmd)}\nexit={r.returncode}\n{r.stdout.strip()}\n{r.stderr.strip()}"
+        body = (f"$ {' '.join(cmd)}\nexit={r.returncode}\n"
+                f"{_classify_exit(r.returncode, r.stdout + r.stderr)}"
+                f"{r.stdout.strip()}\n{r.stderr.strip()}")
         return clip(body)
 
     # --- 辅助：列目录（不进 tool 列表，只用于启动时注入上下文） ---

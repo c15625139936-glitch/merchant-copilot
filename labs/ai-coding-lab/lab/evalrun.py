@@ -62,7 +62,7 @@ def main() -> None:
     ap.add_argument("--base-url", default=os.getenv("LLM_BASE_URL",
                                                     "http://127.0.0.1:11434/v1"))
     ap.add_argument("--api-key", default=os.getenv("LLM_API_KEY", "ollama"))
-    ap.add_argument("--max-turns", type=int, default=40)
+    ap.add_argument("--max-turns", type=int, default=24)
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
 

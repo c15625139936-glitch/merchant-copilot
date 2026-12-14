@@ -185,10 +185,16 @@ def main():
     verdict = []
     if worst['chunks'] >= TOP_K // 2:
         avg = worst['chars'] // max(1, worst['sections'])
-        verdict.append(f'`{worst["name"]}` 只有 {worst["chars"]} 字却切出 {worst["chunks"]} 片，'
-                       f'原因是 `##` 小节太碎（{worst["sections"]} 节、平均 {avg} 字/节）。'
-                       '合并小节到每节 150 字以上，能把切片数降到 3 以内，'
-                       '不增加阅读负担却直接腾出召回位')
+        if avg < 150:
+            verdict.append(f'`{worst["name"]}` 只有 {worst["chars"]} 字却切出 {worst["chunks"]} 片，'
+                           f'原因是 `##` 小节太碎（{worst["sections"]} 节、平均 {avg} 字/节）。'
+                           '合并小节到每节 150 字以上，能把切片数降到 3 以内，'
+                           '不增加阅读负担却直接腾出召回位')
+        else:
+            verdict.append(f'`{worst["name"]}` 是 {worst["chars"]} 字的真实长文'
+                           f'（{worst["sections"]} 节、平均 {avg} 字/节），切片数降不下来——'
+                           '它不是排版问题，是绝对长度问题。原始规则文本不该改写，'
+                           '对策只有两个：提高文档召回数，或按场景把它拆成多篇')
     if frags:
         verdict.append(f'合并或删除 {len(frags)} 个碎片切片，避免占位不承载答案')
     if missing_marker:

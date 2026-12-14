@@ -111,6 +111,7 @@ class Agent:
                     {"role": "user", "content": task}]
         self.trace = []
         last_sig = None
+        seen_calls: dict[str, int] = {}
 
         for turn in range(1, self.max_turns + 1):
             out = self.chat(messages)
@@ -136,16 +137,23 @@ class Agent:
                     obs = f"ERROR: JSON 解析失败：{e}"
                 if spec is not None:
                     sig = json.dumps(spec, sort_keys=True, ensure_ascii=False)
-                    if sig == last_sig:
-                        # 循环闸：同一条调用重复发出，不执行。
-                        # 小模型卡住时的典型表现——它以为在推进，其实在复读。
-                        target = (spec.get("args") or {}).get("path", "目标文件")
-                        obs = ("ERROR: 你连续两次发出了完全相同的调用，系统没有执行它。"
-                               "重复同一个动作，结果不会变——说明你对文件内容的记忆"
-                               "和磁盘上的真实内容已经不一致了。\n"
-                               f"下一步只能做一件事：read_file {target}，"
-                               "看你【此刻】拿到的内容，再决定改什么。")
+                    target = (spec.get("args") or {}).get("path", "目标文件")
+                    # 打转闸：① 上一轮完全一样；② 对文件做过的同一个 edit 又来一次。
+                    # ② 专门抓 A→B→A→B 振荡——它在两个写法之间来回换，每次都不同，
+                    # 所以只查"连续相同"抓不到，必须记住走过哪些状态。
+                    if sig == last_sig or (spec.get("name") == "edit_file"
+                                           and sig in seen_calls):
+                        why = ("它和你上一轮发出的完全一样"
+                               if sig == last_sig else
+                               f"它和你在第 {seen_calls[sig]} 轮发出的 edit_file 完全一样")
+                        obs = (f"ERROR: 这个调用被拦下、没有执行——{why}。\n"
+                               "你在几个状态之间来回摆，说明这条思路永远过不了这组测试。"
+                               "继续微调同一行没有意义。下一步二选一：\n"
+                               f"  ① read_file {target} 或 tests/ 下对应测试，"
+                               "看断言到底要求什么（期望值 vs 实际值）；\n"
+                               "  ② 换一个实现方式（换 API / 换数据类型）再试。")
                     else:
+                        seen_calls[sig] = turn
                         last_sig = sig
                         obs = self.dispatch(spec)
 

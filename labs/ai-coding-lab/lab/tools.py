@@ -41,6 +41,33 @@ def _syntax_error(p: Path) -> str:
                 f"导致新行没有缩进。")
 
 
+def _failure_digest(out: str) -> str:
+    """把「期望 vs 实际」从 3000 字输出的末尾提到最前面。
+
+    pytest 把 `E   assert 0.12 == 0.13` 埋在 traceback 底部，模型看到的是
+    "有失败"三个字，看不到差在哪 —— 于是它去猜实现，猜错方向越走越远。
+    """
+    errs, fails = [], []
+    for line in out.splitlines():
+        s = line.strip()
+        if s.startswith("E "):
+            e = s[2:].strip()
+            if e and e not in errs:
+                errs.append(e)
+        elif s.startswith("FAILED"):
+            name = s.split("::")[-1].split(" ")[0]
+            if name not in fails:
+                fails.append(name)
+    if not errs and not fails:
+        return ""
+    head = "❗失败断言（模型只需要看这几行，别猜）：\n"
+    for i, e in enumerate(errs[:4], 1):
+        head += f"  {i}) {e[:200]}\n"
+    if fails:
+        head += "  失败用例：" + ", ".join(fails[:6]) + "\n"
+    return head
+
+
 def _classify_exit(code: int, out: str) -> str:
     """给 pytest 的失败分级。7B 分不清「测试红了」和「测试根本没跑起来」，
     这一行前缀就是替它分的。"""
@@ -54,7 +81,8 @@ def _classify_exit(code: int, out: str) -> str:
                 + ("关键报错：\n" + "\n".join(key) + "\n" if key else ""))
     if code == 4:
         return "❗exit=4：pytest 用法错误，检查 path 参数。\n"
-    return "❗【测试跑起来了，但有失败】只看第一条 FAILURES 的断言，一次只改一处。\n"
+    return ("❗【测试跑起来了，但有失败】只看第一条 FAILURES 的断言，一次只改一处。\n"
+            + _failure_digest(out))
 
 
 class Tools:

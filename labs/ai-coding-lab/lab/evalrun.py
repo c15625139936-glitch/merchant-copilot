@@ -1,0 +1,127 @@
+"""评测器：任务 → 沙箱副本 → 跑 agent → 还原 tests → 判分。
+
+判分三段（这就是 eval 的全部科学含量）：
+  1) fail_to_pass  目标测试必须由红变绿
+  2) pass_to_pass  其它测试不能由绿变红（防回归，防止 agent 到处乱改）
+  3) tests/ 在判分前强制还原（防止 agent 改测试作弊）
+"""
+import argparse
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FIXTURE = HERE.parent / "fixtures" / "repo"
+RESULTS = HERE.parent / "results.jsonl"
+
+
+def run_pytest(root: Path, targets: list[str]) -> tuple[int, str]:
+    cmd = [sys.executable, "-m", "pytest", "-q", "--no-header",
+           "-p", "no:cacheprovider", *targets]
+    r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=300)
+    return r.returncode, (r.stdout + r.stderr)
+
+
+def baseline_green(all_tests: list[str]) -> list[str]:
+    """在未修改的基线上，哪些测试文件本来就是绿的。
+
+    真实基准（如 SWE-bench）的 PASS_TO_PASS 就是这么来的：
+    只有"改动前就是绿的"才能进回归集。基线全红的项目没有回归信号，
+    这本身就是一个重要的评测结论。
+    """
+    tmp = HERE.parent / "sandbox" / "_baseline"
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(FIXTURE, tmp)
+    green = []
+    for t in all_tests:
+        rc, _ = run_pytest(tmp, [t])
+        if rc == 0:
+            green.append(t)
+    shutil.rmtree(tmp, ignore_errors=True)
+    return green
+
+
+def score(root: Path, fail_test: str, other_tests: list[str]) -> tuple[bool, bool, str]:
+    # 判分前强制还原 tests/，杜绝改测试作弊
+    shutil.rmtree(root / "tests", ignore_errors=True)
+    shutil.copytree(FIXTURE / "tests", root / "tests")
+    rc_fail, out_fail = run_pytest(root, [fail_test])
+    rc_reg, out_reg = run_pytest(root, other_tests) if other_tests else (0, "")
+    return rc_fail == 0, rc_reg == 0, (out_fail + out_reg)[-2500:]
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--task", action="append", help="只跑指定任务 id，可重复")
+    ap.add_argument("--runs", type=int, default=1, help="每个任务重复次数（用来算 pass@k）")
+    ap.add_argument("--model", default=os.getenv("LLM_MODEL", "qwen2.5-coder:7b-instruct"))
+    ap.add_argument("--base-url", default=os.getenv("LLM_BASE_URL",
+                                                    "http://127.0.0.1:11434/v1"))
+    ap.add_argument("--api-key", default=os.getenv("LLM_API_KEY", "ollama"))
+    ap.add_argument("--max-turns", type=int, default=40)
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args()
+
+    spec = json.loads((HERE / "tasks.json").read_text())
+    tasks = [t for t in spec["tasks"] if not args.task or t["id"] in args.task]
+
+    from agent import Agent  # 延迟导入，保证 --help 不需要模型
+
+    green_before = baseline_green(spec["all_tests"])
+    print(f"基线绿：{green_before or '（无）'}\n")
+
+    rows = []
+    for task in tasks:
+        others = [t for t in green_before if t != task["test"]]
+        for i in range(args.runs):
+            work = HERE.parent / "sandbox" / f"{task['id']}_r{i}"
+            shutil.rmtree(work, ignore_errors=True)
+            shutil.copytree(FIXTURE, work)
+
+            t0 = time.time()
+            ag = Agent(root=work, model=args.model, base_url=args.base_url,
+                       api_key=args.api_key, max_turns=args.max_turns,
+                       verbose=args.verbose)
+            try:
+                res = ag.run(task["prompt"])
+            except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
+                res = {"ok": False, "turns": 0,
+                       "final": f"EXCEPTION {type(e).__name__}: {e}"}
+
+            ok_fail, ok_reg, detail = score(work, task["test"], others)
+            passed = ok_fail and ok_reg
+            row = {
+                "task": task["id"], "run": i, "passed": passed,
+                "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
+                "turns": res["turns"], "agent_final": res["final"],
+                "secs": round(time.time() - t0, 1),
+                "detail": "" if passed else detail,
+            }
+            (work / "trace.json").write_text(
+                json.dumps(ag.trace, ensure_ascii=False, indent=1))
+            RESULTS.parent.mkdir(parents=True, exist_ok=True)
+            with RESULTS.open("a") as f:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            rows.append(row)
+            flag = "PASS" if passed else "FAIL"
+            print(f"[{flag}] {task['id']}#{i}  turns={row['turns']}  {row['secs']}s  "
+                  f"f2p={ok_fail} p2p={ok_reg}")
+
+    if not rows:
+        return
+    print("\n" + "=" * 56)
+    for r in rows:
+        print(f"{r['task']:<14} {'PASS' if r['passed'] else 'FAIL':<5} "
+              f"turns={r['turns']:<3} {r['secs']}s")
+    n = len(rows)
+    ok = sum(r["passed"] for r in rows)
+    print(f"\n总分：{ok}/{n} = {ok / n:.0%}")
+    print(f"明细已追加到 {RESULTS}")
+
+
+if __name__ == "__main__":
+    main()

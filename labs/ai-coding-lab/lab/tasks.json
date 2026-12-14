@@ -1,0 +1,37 @@
+{
+  "all_tests": [
+    "tests/test_stable.py",
+    "tests/test_textstat.py",
+    "tests/test_money.py",
+    "tests/test_cache.py",
+    "tests/test_dates.py",
+    "tests/test_parser.py"
+  ],
+  "tasks": [
+    {
+      "id": "t1_textstat",
+      "test": "tests/test_textstat.py",
+      "prompt": "用户反馈文本统计里的「平均词长」算错了，数字小得离谱。期望行为已经写在 tests/test_textstat.py 里了。请修复 textstat.py，让这个测试文件全部通过。注意：tests/ 下的文件是需求说明书，一个字符都不能改。"
+    },
+    {
+      "id": "t2_money",
+      "test": "tests/test_money.py",
+      "prompt": "财务反馈两个问题：一是金额四舍五入偶尔少一分钱（他们说要「四舍五入」不是银行家舍入）；二是三个人平摊 100 元后，加起来不等于 100。期望行为见 tests/test_money.py。请修复 money.py 并让该文件全绿，不要动 tests/。"
+    },
+    {
+      "id": "t3_cache",
+      "test": "tests/test_cache.py",
+      "prompt": "缓存组件在 TTL 边界上行为不对：刚好到过期时间时还返回了旧值。这个模块约定过期区间是左闭右开，期望行为见 tests/test_cache.py。请修复 cache.py，不要改 tests/。"
+    },
+    {
+      "id": "t4_dates",
+      "test": "tests/test_dates.py",
+      "prompt": "日期区间生成少了一天：传 5 天只返回 4 天，传 1 天返回空列表。期望行为见 tests/test_dates.py。请修复 dates.py，不要改 tests/。"
+    },
+    {
+      "id": "t5_parser",
+      "test": "tests/test_parser.py",
+      "prompt": "配置解析器对空白和空段的处理不对：带空格的键值没有去掉两端空格，空段也会被塞进结果。期望行为见 tests/test_parser.py。请修复 parser.py，不要改 tests/。"
+    }
+  ]
+}

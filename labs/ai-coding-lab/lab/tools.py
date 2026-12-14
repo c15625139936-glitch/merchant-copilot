@@ -1,0 +1,113 @@
+"""四个工具 + 工作区越界保护。
+
+设计原则（这就是 ACI，Agent-Computer Interface）：
+1. 每个输出都必须自带"下一步该干什么"的信息（行号、总行数、匹配次数）。
+2. 报错必须可执行，不能只说 "failed"。
+3. 所有输出都要截断，绝不允许一次把上下文打爆。
+"""
+import re
+import subprocess
+from pathlib import Path
+
+MAX_OUT = 3200          # 单次工具输出上限（字符）
+MAX_MATCH = 60          # search 返回条数上限
+
+
+def clip(text: str, limit: int = MAX_OUT) -> str:
+    """保留头尾、掐掉中间：中间往往是最没信息量的重复内容。"""
+    text = text if isinstance(text, str) else str(text)
+    if len(text) <= limit:
+        return text
+    head = text[: int(limit * 0.65)]
+    tail = text[-int(limit * 0.25):]
+    return f"{head}\n...[已省略 {len(text) - limit} 字符]...\n{tail}"
+
+
+class Tools:
+    def __init__(self, root: str | Path):
+        self.root = Path(root).resolve()
+
+    # --- 内部：把用户给的相对路径锁死在 workspace 内 ---
+    def _p(self, path: str) -> Path:
+        p = (self.root / path).resolve()
+        if p != self.root and self.root not in p.parents:
+            raise ValueError(f"路径越界：{path} 不在工作区内")
+        return p
+
+    # --- 工具 1：分页读文件 ---
+    def read_file(self, path: str, start: int = 1, end: int | None = None) -> str:
+        p = self._p(path)
+        if p.is_dir():
+            return f"ERROR: {path} 是目录，用 list_files 看目录内容"
+        if not p.exists():
+            cand = [str(x.relative_to(self.root)) for x in self.root.rglob(Path(path).name)]
+            hint = f"\n你可能想找：{cand[:5]}" if cand else ""
+            return f"ERROR: 文件不存在 {path}{hint}"
+        lines = p.read_text(errors="replace").splitlines() or [""]
+        n = len(lines)
+        start = max(1, int(start))
+        end = n if end is None else min(int(end), n)
+        if start > n:
+            return f"ERROR: start={start} 超出总行数 {n}"
+        body = "\n".join(f"{i:>4}| {lines[i - 1]}" for i in range(start, end + 1))
+        return clip(f"{path}  第 {start}-{end} 行 / 共 {n} 行\n{body}")
+
+    # --- 工具 2：唯一匹配替换（比整文件重写稳一个量级） ---
+    def edit_file(self, path: str, old: str, new: str) -> str:
+        p = self._p(path)
+        if not p.exists():
+            return f"ERROR: 文件不存在 {path}"
+        src = p.read_text()
+        hits = src.count(old)
+        if hits == 0:
+            return ("ERROR: old 没有匹配到。请先 read_file 复制一段【完全一致】的原文，"
+                    "注意缩进、空格、换行。")
+        if hits > 1:
+            return (f"ERROR: old 匹配到 {hits} 处，必须唯一。"
+                    "请把上下文多带几行，让这段文本在全文件里只出现一次。")
+        p.write_text(src.replace(old, new, 1))
+        return f"OK: 已替换 {path} 中 1 处。文件现在共 {len(p.read_text().splitlines())} 行。"
+
+    # --- 工具 3：正则搜索，返回 文件:行号:内容 ---
+    def search(self, pattern: str, glob: str = "*.py") -> str:
+        try:
+            rx = re.compile(pattern)
+        except re.error as e:
+            return f"ERROR: 正则不合法：{e}"
+        out = []
+        for f in sorted(self.root.rglob(glob)):
+            if ".git" in f.parts or "tests" in f.parts:
+                continue
+            if not f.is_file():
+                continue
+            try:
+                lines = f.read_text(errors="replace").splitlines()
+            except OSError:
+                continue
+            for i, line in enumerate(lines, 1):
+                if rx.search(line):
+                    out.append(f"{f.relative_to(self.root)}:{i}: {line.strip()[:180]}")
+                    if len(out) >= MAX_MATCH:
+                        break
+            if len(out) >= MAX_MATCH:
+                break
+        return clip("\n".join(out) if out else "无匹配")
+
+    # --- 工具 4：只允许跑 pytest（权限最小化） ---
+    def run_tests(self, path: str = "tests") -> str:
+        cmd = ["python", "-m", "pytest", "-q", "--no-header",
+               "-p", "no:cacheprovider", path]
+        try:
+            r = subprocess.run(cmd, cwd=self.root, capture_output=True,
+                               text=True, timeout=180)
+        except subprocess.TimeoutExpired:
+            return "ERROR: pytest 超时（180s）"
+        body = f"$ {' '.join(cmd)}\nexit={r.returncode}\n{r.stdout.strip()}\n{r.stderr.strip()}"
+        return clip(body)
+
+    # --- 辅助：列目录（不进 tool 列表，只用于启动时注入上下文） ---
+    def list_files(self) -> str:
+        files = [str(p.relative_to(self.root)) for p in sorted(self.root.rglob("*"))
+                 if p.is_file() and ".git" not in p.parts
+                 and "__pycache__" not in p.parts]
+        return "\n".join(files)

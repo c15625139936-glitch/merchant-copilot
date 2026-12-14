@@ -1,0 +1,146 @@
+"""最小可运行的 coding agent：一个循环 + 四个工具 + 上下文预算。
+
+刻意不用原生 function calling，改用【文本协议】：
+  <tool>{"name": "...", "args": {...}}</tool>
+  <final>...</final>
+原因：任何本地小模型都能跑，出问题一眼能看出来。换成原生 tool calling
+将是你在 P2 阶段要做的第一个消融实验。
+"""
+import json
+import re
+import sys
+from pathlib import Path
+
+from tools import Tools, clip
+
+TOOL_RE = re.compile(r"<tool>\s*(\{.*?\})\s*</tool>", re.S)
+FINAL_RE = re.compile(r"<final>(.*?)</final>", re.S)
+
+SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根目录：{root}
+
+可用工具（每次回复只能调用一个，写成 <tool>{{...}}</tool>，JSON 必须是单层对象）：
+
+1) read_file   {{"path": "money.py", "start": 1, "end": 120}}
+   end 省略表示读到文件末尾。文件较长时请分段读。
+
+2) edit_file   {{"path": "money.py", "old": "<完全一致的原文片段>", "new": "<替换后的内容>"}}
+   old 必须在全文件中【唯一】且【逐字符一致】（含缩进）。不唯一会报错，请多带几行上下文。
+
+3) search      {{"pattern": "def \\w+", "glob": "*.py"}}
+   返回 文件:行号:内容。用来定位符号在哪个文件。
+
+4) run_tests   {{"path": "tests/test_money.py"}}
+   只允许运行 pytest。用它来确认修改是否让测试变绿。
+
+硬性规则：
+- 绝对不许修改 tests/ 目录下的任何文件。测试就是需求说明书。
+- 改文件之前必须先 read_file 读它。
+- 每次 edit 之后立刻 run_tests 验证。
+- 目标测试全部通过后，用 <final>done</final> 结束，不要继续改动。
+
+回复格式（只说这一件事，不要解释）：
+<tool>{{"name": "read_file", "args": {{"path": "x.py"}}}}</tool>
+"""
+
+
+def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
+    """上下文预算管理：先掐旧工具输出，再丢最老轮次。
+    顺序很重要——直接丢轮次会丢任务目标，先掐冗余观察才是对的。
+    """
+    def size(ms):
+        return sum(len(m["content"]) for m in ms)
+
+    if size(messages) <= budget:
+        return messages
+
+    head, body = messages[:1], messages[1:]
+    half = max(1, len(body) // 2)
+    trimmed = []
+    for i, m in enumerate(body):
+        c = m["content"]
+        if i < half and len(c) > 500:
+            c = c[:500] + "\n...[旧观察已截断]"
+        trimmed.append({"role": m["role"], "content": c})
+
+    while size(head + trimmed) > budget and len(trimmed) > 6:
+        trimmed.pop(0)
+    return head + trimmed
+
+
+class Agent:
+    def __init__(self, root, model="qwen2.5-coder:7b-instruct",
+                 base_url="http://127.0.0.1:11434/v1", api_key="ollama",
+                 max_turns=40, budget=24000, verbose=True):
+        from openai import OpenAI  # 延迟导入，方便离线 mock 测试
+        self.root = Path(root).resolve()
+        self.tools = Tools(self.root)
+        self.model = model
+        self.client = OpenAI(base_url=base_url, api_key=api_key)
+        self.max_turns = max_turns
+        self.budget = budget
+        self.verbose = verbose
+        self.trace = []
+
+    # ---- 唯一需要替换就能换模型的地方 ----
+    def chat(self, messages):
+        r = self.client.chat.completions.create(
+            model=self.model, messages=messages,
+            temperature=0.2, max_tokens=1600,
+        )
+        return r.choices[0].message.content or ""
+
+    def dispatch(self, spec):
+        name, args = spec.get("name"), spec.get("args") or {}
+        fn = getattr(self.tools, name, None)
+        if fn is None or name == "list_files":
+            return (f"ERROR: 未知工具 {name!r}。可用："
+                    "read_file / edit_file / search / run_tests")
+        if not isinstance(args, dict):
+            return "ERROR: args 必须是对象"
+        try:
+            return fn(**args)
+        except TypeError as e:
+            return f"ERROR: {name} 参数不对：{e}"
+        except Exception as e:
+            return f"ERROR: {type(e).__name__}: {e}"
+
+    def run(self, task):
+        manifest = clip(self.tools.list_files(), 1200)
+        sys_msg = SYSTEM.format(root=self.root) + f"\n仓库文件清单：\n{manifest}"
+        messages = [{"role": "system", "content": sys_msg},
+                    {"role": "user", "content": task}]
+        self.trace = []
+
+        for turn in range(1, self.max_turns + 1):
+            out = self.chat(messages)
+            self.trace.append({"turn": turn, "type": "assistant", "text": out})
+            if self.verbose:
+                print(f"\n--- turn {turn} ---\n{out[:600]}")
+
+            m_final = FINAL_RE.search(out)
+            if m_final:
+                return {"ok": True, "turns": turn,
+                        "final": m_final.group(1).strip()}
+
+            m_tool = TOOL_RE.search(out)
+            if not m_tool:
+                obs = ("ERROR: 格式不对。必须输出一个 "
+                       '<tool>{"name": "...", "args": {...}}</tool>'
+                       " 或 <final>done</final>。")
+            else:
+                try:
+                    spec = json.loads(m_tool.group(1))
+                    obs = self.dispatch(spec)
+                except json.JSONDecodeError as e:
+                    obs = f"ERROR: JSON 解析失败：{e}"
+
+            self.trace.append({"turn": turn, "type": "observation", "text": obs})
+            if self.verbose:
+                print(f"--- obs ---\n{str(obs)[:400]}")
+
+            messages.append({"role": "assistant", "content": out})
+            messages.append({"role": "user",
+                             "content": f"<observation>\n{obs}\n</observation>"})
+            messages = compact(messages, self.budget)
+
+        return {"ok": False, "turns": self.max_turns, "final": "MAX_TURNS"}

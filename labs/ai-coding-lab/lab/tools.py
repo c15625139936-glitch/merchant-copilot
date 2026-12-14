@@ -68,6 +68,23 @@ def _failure_digest(out: str) -> str:
     return head
 
 
+def _failing_names(out: str) -> tuple[str, ...]:
+    """提取失败用例名。pytest 在不同 -q 输出里给的位置不一样，两种都认。"""
+    import re as _re
+    names: list[str] = []
+    for line in out.splitlines():
+        s = line.strip()
+        if s.startswith("FAILED"):
+            name = s.split("::")[-1].split(" ")[0].split(" - ")[0]
+            if name and name not in names:
+                names.append(name)
+        else:
+            m = _re.search(r"_{2,}\s*(test_\w+)\s*_{2,}", s)
+            if m and m.group(1) not in names:
+                names.append(m.group(1))
+    return tuple(names)
+
+
 def _classify_exit(code: int, out: str) -> str:
     """给 pytest 的失败分级。7B 分不清「测试红了」和「测试根本没跑起来」，
     这一行前缀就是替它分的。"""
@@ -88,6 +105,7 @@ def _classify_exit(code: int, out: str) -> str:
 class Tools:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
+        self._fail_streak: dict[str, tuple[tuple[str, ...], int]] = {}
 
     # --- 内部：把用户给的相对路径锁死在 workspace 内 ---
     def _p(self, path: str) -> Path:
@@ -120,6 +138,10 @@ class Tools:
         if not p.exists():
             return f"ERROR: 文件不存在 {path}"
         src = p.read_text()
+        if old == new:
+            return ("ERROR: old 和 new 完全一样，这是空操作——文件不会有任何变化，"
+                    "测试结果也不会变。别在原地改一个看起来变了的东西："
+                    f"先 read_file {path} 看现在真实的内容，再改真正该改的那一行。")
         hits = src.count(old)
         if hits == 0:
             return ("ERROR: old 没有匹配到。请先 read_file 复制一段【完全一致】的原文，"
@@ -174,10 +196,33 @@ class Tools:
                                text=True, timeout=180)
         except subprocess.TimeoutExpired:
             return "ERROR: pytest 超时（180s）"
+        out_text = r.stdout + r.stderr
         body = (f"$ {' '.join(cmd)}\nexit={r.returncode}\n"
-                f"{_classify_exit(r.returncode, r.stdout + r.stderr)}"
+                f"{_classify_exit(r.returncode, out_text)}"
+                f"{self._trend(path, r.returncode, out_text)}"
                 f"{r.stdout.strip()}\n{r.stderr.strip()}")
         return clip(body)
+
+    def _trend(self, path: str, code: int, out: str) -> str:
+        """同一组用例连续失败时，替模型算一次"你到底有没有变好"。
+
+        它自己算不了：每轮只看到一个绝对值（0.0149 < 1e-9），会以为"差一点点"，
+        然后花十几轮去调一个 1e-12 的 epsilon——t2 上它就这么干了 16 轮。
+        """
+        names = _failing_names(out)
+        if code == 0 or not names:
+            self._fail_streak.pop(path, None)
+            return ""
+        prev, n = self._fail_streak.get(path, (None, 0))
+        n = n + 1 if prev == names else 1
+        self._fail_streak[path] = (names, n)
+        if n < 3:
+            return ""
+        return (f"📉 趋势：{', '.join(names[:3])} 已经连续 {n} 次失败，"
+                f"前面 {n - 1} 次改动都没让它变绿。\n"
+                f"   → 这说明你改的那一行不是真正的原因。先 read_file tests/ 下这个测试文件，"
+                f"逐字读断言要求什么；\n"
+                f"   → 别在同一行上继续调数值（加减 1e-12 这种），换实现方式。\n")
 
     # --- 辅助：列目录（不进 tool 列表，只用于启动时注入上下文） ---
     def list_files(self) -> str:

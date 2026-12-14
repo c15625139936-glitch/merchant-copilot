@@ -48,28 +48,61 @@ SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根�
 """
 
 
+OPEN_TAG_RE = re.compile(r"<\s*tool\b[^>]*>", re.I)
+
+
+def _first_json_object(s: str) -> str:
+    """从一串文本里抠出第一个完整的 JSON 对象（按大括号配平，认双引号里的转义）。
+
+    不依赖 </tool> 闭合标签——模型经常只写了开头就结束，那是它最常见的失手。
+    """
+    depth, start, in_str, esc = 0, None, False, False
+    for i, ch in enumerate(s):
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "{":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0 and start is not None:
+                return s[start:i + 1]
+    return ""
+
+
 def extract_tool(out: str):
-    """返回 (spec, 错误说明)。错误说明里必须写清「我到底收到了什么」——
+    """返回 (spec, 附带说明)。说明里必须写清「我到底收到了什么」——
     否则模型不知道自己跟规则的差在哪，只会原样重发。"""
-    m = TAG_RE.search(out)
+    m = OPEN_TAG_RE.search(out)
     if not m:
-        return None, ("我没有找到 <tool>…</tool> 标签。"
+        return None, ("（我没有找到 <tool> 标签。）"
                       f"我收到的原文（前 240 字）：\n{out.strip()[:240]!r}")
-    raw = m.group(1).strip().strip("`").strip()
-    if raw.lower().startswith("json"):
-        raw = raw[4:].strip()
-    spec = None
+    raw = _first_json_object(out[m.end():])
+    if not raw:
+        return None, ("（<tool> 后面没有完整的 {} 对象。）"
+                      f"我收到的：{out[m.end():][:200]!r}")
+    note = "" if re.search(r"<\s*/\s*tool\s*>", out, re.I) else \
+        "（顺带提醒：你没写 </tool> 闭合标签，这次我按第一个完整 JSON 对象解析了；下次请写全。）"
     try:
         spec = json.loads(raw)
     except json.JSONDecodeError as e:
         try:
             spec = ast.literal_eval(raw)      # 容忍单引号 / True / None 这类写法
         except Exception:
-            return None, (f"标签有了，但里面不是合法 JSON（{e.msg}，位置 {e.pos}）。"
+            return None, (f"（不是合法 JSON：{e.msg}，位置 {e.pos}。）"
                           f"我收到的：{raw[:240]!r}")
     if not isinstance(spec, dict):
-        return None, f"里面必须是单层 JSON 对象，我收到的是 {type(spec).__name__}"
-    return spec, ""
+        return None, f"（里面必须是 JSON 对象，我收到的是 {type(spec).__name__}。）"
+    return spec, note
 
 
 def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
@@ -154,8 +187,8 @@ class Agent:
                 return {"ok": True, "turns": turn,
                         "final": m_final.group(1).strip()}
 
-            spec, perr = extract_tool(out)
-            if perr:
+            spec, note = extract_tool(out)
+            if spec is None:
                 # 关键：报错必须把"我到底收到了什么"还给模型。
                 # 只说"格式不对"，模型永远不知道自己和规则的差在哪，
                 # 会一直原样重发——t2 上它就这样连发了 17 遍。
@@ -163,7 +196,7 @@ class Agent:
                     obs = ("ERROR: 你这一轮发的文本和上一轮一字不差，它仍然不合格式，"
                            "重发不会改变结果。停止重发，只输出下面这一行：\n" + FMT_HINT)
                 else:
-                    obs = f"ERROR: 格式不对。{perr}\n{FMT_HINT}"
+                    obs = f"ERROR: 格式不对。{note}\n{FMT_HINT}"
                 bad_out = out.strip()
             else:
                 bad_out = ""
@@ -187,6 +220,8 @@ class Agent:
                     seen_calls[sig] = turn
                     last_sig = sig
                     obs = self.dispatch(spec)
+                    if note:
+                        obs = f"{obs}\n{note}"
 
             self.trace.append({"turn": turn, "type": "observation", "text": obs})
             if self.verbose:

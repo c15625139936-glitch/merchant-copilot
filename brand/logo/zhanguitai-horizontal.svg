@@ -8,7 +8,7 @@
   </g>
   <circle cx="118" cy="76" r="9" fill="#B8432F"/>
   <text x="182" y="106" font-family="'Source Han Serif SC','Songti SC','STSong',serif"
-        font-size="58" letter-spacing="7" fill="#1F4A3D">掌柜台</text>
-  <text x="184" y="140" font-family="'Helvetica Neue',Arial,sans-serif"
-        font-size="14" letter-spacing="5" fill="#1F4A3D" opacity="0.62">MERCHANT DESK</text>
+        font-size="60" letter-spacing="5" fill="#1F4A3D">掌柜台</text>
+  <text x="190" y="140" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="14" letter-spacing="4.5" fill="#1F4A3D" opacity="0.6">MERCHANT DESK</text>
 </svg>

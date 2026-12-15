@@ -421,6 +421,9 @@ class Tools:
         exec_desc = ""
         if self.exec_trace:
             exec_desc, out_text = _exec_paths(out_text)
+            if r.returncode == 0:
+                # 通过了就没什么要指路的，别往绿局里塞噪声。
+                exec_desc = ""
         # 记住最近一次失败的断言：拦截打转时要把这几行直接贴给模型。
         # 只说「你绕圈了，去看断言」，等于让它自己去挖——它挖过，没挖出来。
         self.last_digest = ("" if r.returncode == 0

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842" width="595" height="842">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842" width="210mm" height="297mm" style="max-width:100%;height:auto">
   <!-- 掌柜台 · 诊断报告封面（A4 竖版，浅底，可直接打印）
        viewBox 单位为 pt（595×842 = A4）。打印时按 A4 实际尺寸输出。 -->
   <rect width="595" height="842" fill="#F3EFE6"/>

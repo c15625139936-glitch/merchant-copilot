@@ -44,3 +44,8 @@ tmp/
 
 # 脚本产出的交付物，不进版本库
 outbox/
+
+# 品牌与界面导出物不入库（体积与版权），只留简报与验收记录
+brand/exports/
+ui/exports/
+!ui/exports/credits-log.md

@@ -48,6 +48,8 @@ prompts/  四个应用的系统提示词；`prompts/app3-paste/` 为应用 3 去
 eval/     50 条黄金集 + 跑分脚本（stdlib，不装依赖也能跑）
 notebooks/ 复盘用的 Jupyter 笔记本（经营数据 13 步全流程，读 eval/ 里的真实数据）
 playbook/ 能力剧本：play 台账 + 触发矩阵 + 评分脚本，决定下一手做什么
+brand/    品牌视觉物料（Miora 产出）：视觉方向、简报、验收标准
+ui/       产品界面（Ardot 产出）：三页设计稿、设计系统、MCP 生成的前端代码
 mcp/      只读工具 MCP server（mock 数据，可换真实接口）
 skills/   差评分类规则、合规检查清单（四应用共享）
 ```

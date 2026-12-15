@@ -8,10 +8,11 @@
 ```
 ai-coding-lab/
 ├── lab/
-│   ├── agent.py            # agent 主循环（文本协议 + 上下文压缩）
+│   ├── agent.py            # agent 主循环（两条通道：手写文本协议 / 原生 tool calling + 上下文压缩）
 │   ├── tools.py            # 六个工具：read_file / edit_file / write_file / search / run_tests / undo_edit
 │   ├── evalrun.py          # 评测器：fail_to_pass + pass_to_pass + trace 落盘
 │   ├── check_llm.py        # 模型体检：端点 / 模型 / 协议 / 上下文
+│   ├── probe_tools.py      # 体检：模型支不支持原生 tool calling（跑 --native 前先问一句）
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
 │   └── tasks.json          # 3 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）

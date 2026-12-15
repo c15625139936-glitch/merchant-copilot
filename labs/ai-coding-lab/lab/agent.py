@@ -64,6 +64,67 @@ SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根�
 """
 
 
+NATIVE_SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根目录：{root}
+
+规则：
+- 绝对不许修改 tests/ 目录下的任何文件。测试就是需求说明书。
+- 改文件之前先读它。
+- 每次 edit 之后立刻跑测试验证。一次只改一处，改完就测。
+- 目标测试全部通过后，不要再调用任何工具，直接回一句话说明完成即可。
+- 如果连续两次都只改同一个表达式还没变绿，缺的多半是【新语句】
+  （if 分支 / 提前返回 / 换个数据结构），不是把这个表达式改得更漂亮。
+"""
+
+# 原生 tool calling 用的函数表。口径和文本协议的 SYSTEM 完全一致——
+# 换的是通道，不是任务，这样两边跑出来的数字才可比。
+TOOL_SCHEMAS = [
+    {"type": "function", "function": {
+        "name": "read_file",
+        "description": "读文件，返回带行号的内容。行号前缀不是文件内容，复制时要去掉。",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "相对工作区根目录的路径"},
+            "start": {"type": "integer", "description": "起始行，默认 1"},
+            "end": {"type": "integer", "description": "结束行，省略表示到文件末尾"},
+        }, "required": ["path"]}}},
+    {"type": "function", "function": {
+        "name": "edit_file",
+        "description": "把 old 替换成 new。old 必须在文件中唯一且逐字符一致（含缩进）。"
+                       "适合改一行或改一段，不适合插入大段新逻辑。",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"},
+            "old": {"type": "string", "description": "要替换的原文，必须唯一"},
+            "new": {"type": "string", "description": "替换后的内容"},
+        }, "required": ["path", "old", "new"]}}},
+    {"type": "function", "function": {
+        "name": "write_file",
+        "description": "整文件重写。需要增加语句、换算法这种结构性改动时用它——"
+                       "先 read_file 拿到全文，在全文基础上改，再写回。",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"},
+            "content": {"type": "string", "description": "改好之后的完整文件内容"},
+        }, "required": ["path", "content"]}}},
+    {"type": "function", "function": {
+        "name": "search",
+        "description": "用正则搜索，返回 文件:行号:内容。用来定位符号在哪个文件。",
+        "parameters": {"type": "object", "properties": {
+            "pattern": {"type": "string", "description": "正则表达式"},
+            "glob": {"type": "string", "description": "文件通配，默认 *.py"},
+        }, "required": ["pattern"]}}},
+    {"type": "function", "function": {
+        "name": "run_tests",
+        "description": "只跑 pytest，用来确认改动有没有让测试变绿。",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string", "description": "测试文件或目录，默认 tests"},
+        }, "required": ["path"]}}},
+    {"type": "function", "function": {
+        "name": "undo_edit",
+        "description": "撤回对该文件的上一次改动。把原本能跑的用例改崩了就先撤回。",
+        "parameters": {"type": "object", "properties": {
+            "path": {"type": "string"},
+        }, "required": ["path"]}}},
+]
+
+
 OPEN_TAG_RE = re.compile(r"<\s*tool\b[^>]*>", re.I)
 
 
@@ -202,7 +263,7 @@ def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
     顺序很重要——直接丢轮次会丢任务目标，先掐冗余观察才是对的。
     """
     def size(ms):
-        return sum(len(m["content"]) for m in ms)
+        return sum(len(m.get("content") or "") for m in ms)
 
     if size(messages) <= budget:
         return messages
@@ -211,20 +272,31 @@ def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
     half = max(1, len(body) // 2)
     trimmed = []
     for i, m in enumerate(body):
-        c = m["content"]
+        c = m.get("content") or ""
         if i < half and len(c) > 500:
-            c = c[:500] + "\n...[旧观察已截断]"
-        trimmed.append({"role": m["role"], "content": c})
+            m = {**m, "content": c[:500] + "\n...[旧观察已截断]"}
+        trimmed.append(m)
+
+    # 原生 tool calling 的 tool 消息必须紧跟着它对应的 assistant.tool_calls，
+    # 单独丢掉一条会让接口直接 400。所以按"一整组"丢：从哪里开始丢，
+    # 就把它后面的 tool 消息一起带走。
+    def drop_head(ms):
+        if not ms:
+            return
+        ms.pop(0)
+        while ms and ms[0].get("role") == "tool":
+            ms.pop(0)
 
     while size(head + trimmed) > budget and len(trimmed) > 6:
-        trimmed.pop(0)
+        drop_head(trimmed)
     return head + trimmed
 
 
 class Agent:
     def __init__(self, root, model="qwen2.5-coder:7b-instruct",
                  base_url="http://127.0.0.1:11434/v1", api_key="ollama",
-                 max_turns=24, budget=24000, verbose=True, target_test=None):
+                 max_turns=24, budget=24000, verbose=True, target_test=None,
+                 native=False):
         from openai import OpenAI  # 延迟导入，方便离线 mock 测试
         self.root = Path(root).resolve()
         self.tools = Tools(self.root)
@@ -237,6 +309,9 @@ class Agent:
         # 4 轮能完成的任务，它跑去读 money.py、改 money.py，跑了 12 轮。
         self.target_test = target_test
         self.verbose = verbose
+        # 换通道，不换任务：native=True 时用 OpenAI tools 协议，
+        # 由模型模板生成 JSON 骨架，模型只填字符串。
+        self.native = native
         self.trace = []
 
     # ---- 唯一需要替换就能换模型的地方 ----
@@ -246,6 +321,44 @@ class Agent:
             temperature=0.2, max_tokens=1600,
         )
         return r.choices[0].message.content or ""
+
+    def chat_native(self, messages):
+        """原生 tool calling。返回 (assistant 消息 dict, 给 trace 看的文本)。
+
+        这条通道要验证的假设：手写文本协议本身是不是这个 7B 的上限。
+        证据是 t5_parser_r1——它想改 `seg.partition("=")`，把代码贴进 JSON 时
+        漏了转义，一整轮被拒，之后彻底跑偏（12 轮没碰过目标文件）。那不是推理
+        失败，是"把意图手工编码成 JSON"这个动作失败了。原生通道里这个动作不存在。
+
+        为了让现有的 trace 打印脚本继续能用，这里把 tool_calls 还原成
+        <tool>{...}</tool> 的文本形式塞进 trace；真实发给接口的是结构化字段。
+        """
+        r = self.client.chat.completions.create(
+            model=self.model, messages=messages, tools=TOOL_SCHEMAS,
+            tool_choice="auto", temperature=0.2, max_tokens=1600,
+        )
+        msg = r.choices[0].message
+        am = {"role": "assistant", "content": msg.content or ""}
+        tcs = getattr(msg, "tool_calls", None) or []
+        if tcs:
+            am["tool_calls"] = [
+                {"id": tc.id, "type": "function",
+                 "function": {"name": tc.function.name,
+                              "arguments": tc.function.arguments or "{}"}}
+                for tc in tcs]
+        out = msg.content or ""
+        if tcs:
+            shown = []
+            for tc in am["tool_calls"]:
+                try:
+                    a = json.loads(tc["function"]["arguments"])
+                except Exception:
+                    a = {"_raw": tc["function"]["arguments"]}
+                shown.append("<tool>" + json.dumps(
+                    {"name": tc["function"]["name"], "args": a},
+                    ensure_ascii=False) + "</tool>")
+            out = (out + "\n" + "\n".join(shown)).strip()
+        return am, out
 
     def _state(self) -> str:
         """整份工作区的指纹。熔断只看它——不看模型调了哪个工具。
@@ -296,19 +409,47 @@ class Agent:
 
         for turn in range(1, self.max_turns + 1):
             t_chat = time.time()
-            out = self.chat(messages)
+            am = None
+            if self.native:
+                am, out = self.chat_native(messages)
+            else:
+                out = self.chat(messages)
             dt = time.time() - t_chat
             self.trace.append({"turn": turn, "type": "assistant", "text": out,
                                "dt": round(dt, 2), "obs_dt": round(pending, 2)})
             if self.verbose:
                 print(f"\n--- turn {turn} ({dt:.1f}s) ---\n{out[:600]}")
 
-            m_final = FINAL_RE.search(out)
-            if m_final:
-                return {"ok": True, "turns": turn,
-                        "final": m_final.group(1).strip()}
+            # 两条通道在这里收口：都产出 (spec, note, tool_call_id)，
+            # 后面所有的闸、收工判断、观测文案一个字都不用改。
+            tcid = None
+            if self.native:
+                tcs = am.get("tool_calls") or []
+                if not tcs:
+                    # 原生模式下"不再调用工具"就是收工信号，不需要 <final> 标签
+                    return {"ok": True, "turns": turn,
+                            "final": (out or "").strip() or "done（模型没有再调用工具）"}
+                multi = ""
+                if len(tcs) > 1:
+                    am["tool_calls"] = tcs[:1]          # 只回一个，否则接口配不上对
+                    multi = (f"\n（你这一轮发了 {len(tcs)} 个工具调用，我只执行了第一个。"
+                             "一次只发一个，看到结果再决定下一步。）")
+                    tcs = tcs[:1]
+                fn = tcs[0].get("function") or {}
+                tcid = tcs[0].get("id")
+                try:
+                    spec = {"name": fn.get("name"),
+                            "args": json.loads(fn.get("arguments") or "{}")}
+                    note = multi
+                except Exception as e:
+                    spec, note = None, f"（工具参数不是合法 JSON：{e}）{multi}"
+            else:
+                m_final = FINAL_RE.search(out)
+                if m_final:
+                    return {"ok": True, "turns": turn,
+                            "final": m_final.group(1).strip()}
+                spec, note = extract_tool(out)
 
-            spec, note = extract_tool(out)
             if spec is None:
                 # 关键：报错必须把"我到底收到了什么"还给模型。
                 # 只说"格式不对"，模型永远不知道自己和规则的差在哪，
@@ -371,7 +512,9 @@ class Agent:
                         if tried == self.target_test and "exit=0" in obs:
                             obs += (f"\n\n✅ 目标测试 {self.target_test} 已经全绿，"
                                     "本任务完成。不要再去改别的文件，"
-                                    "现在就输出 <final>done</final> 收工。")
+                                    + ("现在停止调用工具，直接回一句话收工。"
+                                       if self.native else
+                                       "现在就输出 <final>done</final> 收工。"))
                         elif tried.endswith(".py") and tried != self.target_test:
                             obs += (f"\n\n⚠ 你跑的是 {tried}，但本任务的目标测试是 "
                                     f"{self.target_test}。修别的文件不是这个任务要做的事。")
@@ -386,9 +529,16 @@ class Agent:
             if self.verbose:
                 print(f"--- obs ---\n{str(obs)[:400]}")
 
-            messages.append({"role": "assistant", "content": out})
-            messages.append({"role": "user",
-                             "content": f"<observation>\n{obs}\n</observation>"})
+            if self.native:
+                # 原生协议：assistant 消息带 tool_calls，紧接着一条 tool 消息，
+                # 两者用 tool_call_id 配对。缺一条接口直接 400，所以这层不能出错。
+                messages.append(am)
+                messages.append({"role": "tool", "tool_call_id": tcid,
+                                 "content": str(obs)})
+            else:
+                messages.append({"role": "assistant", "content": out})
+                messages.append({"role": "user",
+                                 "content": f"<observation>\n{obs}\n</observation>"})
             messages = compact(messages, self.budget)
 
             # 熔断：连续若干轮工作区没有出现【新】状态，说明这一局已经死了。

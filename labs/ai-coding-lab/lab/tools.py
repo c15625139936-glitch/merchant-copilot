@@ -194,15 +194,27 @@ class Tools:
     # --- 工具 5：撤回上一次改动（模型改坏了自己退不回去，就必须给它一扇门） ---
     def undo_edit(self, path: str = "") -> str:
         """把最近一次成功的 edit 撤掉。Aider 靠 git 提交、Claude Code 靠快照，
-        这里用最简单的一层栈——够用，也够让 7B 看懂。"""
+        这里用最简单的一层栈——够用，也够让 7B 看懂。
+
+        path **必须显式给**。给个默认值"撤最近一次"是个走火的设计：
+        t3_cache 上它刚把 `>` 改成 `>=`（正解），下一轮随手发了个
+        `undo_edit`（没带 path），把这一行好改动悄悄撤了，此后 old 全对不上，
+        8 轮直接跑废。撤回是破坏性操作，绝不能靠猜。"""
+        files = sorted({h["path"] for h in self._hist})
+        if not path:
+            hint = ("可撤回的文件：" + "、".join(files)) if files else "当前没有任何可撤回的改动。"
+            return ("ERROR: undo_edit 必须显式指定 path，不会替你猜「最近一次」是哪个文件。\n"
+                    f"{hint}\n"
+                    "确认要退回去再发：<tool>{\"name\": \"undo_edit\", "
+                    f"\"args\": {{\"path\": \"{files[0] if files else 'x.py'}\"}}}}</tool>")
         idx = None
         for i in range(len(self._hist) - 1, -1, -1):
-            if not path or self._hist[i]["path"] == path:
+            if self._hist[i]["path"] == path:
                 idx = i
                 break
         if idx is None:
-            return (f"ERROR: 没有可撤回的改动{'（' + path + ' 上没改过）' if path else ''}。"
-                    "文件现在就是最初的样子。")
+            return (f"ERROR: {path} 上没有可撤回的改动"
+                    + (f"。有历史的文件：{'、'.join(files)}" if files else "。"))
         rec = self._hist.pop(idx)
         p = self._p(rec["path"])
         p.write_text(rec["before"])

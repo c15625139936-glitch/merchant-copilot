@@ -26,6 +26,22 @@ def run_pytest(root: Path, targets: list[str]) -> tuple[int, str]:
     return r.returncode, (r.stdout + r.stderr)
 
 
+def power_state() -> str:
+    """Mac 上记一下是不是在用电池。电池模式下 GPU 被限速，每轮会慢 3-4 倍
+    （实测 3.3s/轮 → 13.2s/轮），不记下来的话，跨天的耗时数字就没法比。"""
+    try:
+        r = subprocess.run(["pmset", "-g", "batt"], capture_output=True,
+                           text=True, timeout=5)
+        first = (r.stdout.splitlines() or [""])[0]
+        if "AC Power" in first:
+            return "AC"
+        if "Battery Power" in first:
+            return "BATTERY"
+    except Exception:
+        pass
+    return "?"
+
+
 def baseline_green(all_tests: list[str]) -> list[str]:
     """在未修改的基线上，哪些测试文件本来就是绿的。
 
@@ -72,7 +88,12 @@ def main() -> None:
     from agent import Agent  # 延迟导入，保证 --help 不需要模型
 
     green_before = baseline_green(spec["all_tests"])
-    print(f"基线绿：{green_before or '（无）'}\n")
+    power = power_state()
+    print(f"基线绿：{green_before or '（无）'}")
+    if power == "BATTERY":
+        print("⚠ 现在在用电池供电：GPU 被限速，每轮会慢 3-4 倍，耗时数字不可比。"
+              "做对比实验前请插上电源。")
+    print()
 
     rows = []
     for task in tasks:
@@ -85,7 +106,7 @@ def main() -> None:
             t0 = time.time()
             ag = Agent(root=work, model=args.model, base_url=args.base_url,
                        api_key=args.api_key, max_turns=args.max_turns,
-                       verbose=args.verbose)
+                       verbose=args.verbose, target_test=task["test"])
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -99,7 +120,7 @@ def main() -> None:
             dts = [t.get("dt", 0) for t in ag.trace if t.get("dt")]
             row = {
                 "task": task["id"], "run": i, "passed": passed,
-                "probe": bool(task.get("probe")),
+                "probe": bool(task.get("probe")), "power": power,
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],
                 "secs": round(time.time() - t0, 1),

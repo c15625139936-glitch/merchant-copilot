@@ -117,7 +117,7 @@ python lab/evalrun.py --task t2a_money_round --task t2b_money_split --task t5_pa
 - `sandbox/<task>_r<n>/trace.json`：完整对话轨迹，排查"它到底卡在哪一步"
 - `sandbox/<task>_r<n>/`：agent 实际改过的代码，可直接 diff 对照
 
-## 护栏（十八道闸，每一道都由一次真实翻车换来的）
+## 护栏（十九道闸，每一道都由一次真实翻车换来的）
 
 **翻车一（42 分钟）**：7B 在 `t2_money` 的 `turn 6` 把三行新代码插进一个**没有缩进**
 的位置，`edit_file` 回了 "OK"，文件从此语法坏掉；之后 33 轮所有 `run_tests` 都是
@@ -202,6 +202,25 @@ python lab/evalrun.py --task t2a_money_round --task t2b_money_split --task t5_pa
 
 一句话结论，值得贴在墙上：**你给模型的每一个新能力，都会变成一个逃避决定的新出口。**
 
+**翻车九（t3_cache 8 轮全废，undo 走火）**：`undo_edit` 的 `path` 是可选参数，
+不传就"撤回全局最近一次"。t3 上它第 2 轮已经把 `if now - ts > self.ttl:` 改成了
+`>=`（**这就是正解**），第 3 轮测试绿了，第 4 轮它随手发了个不带 path 的
+`undo_edit`——把这一行好改动悄悄撤了。之后 `old` 全部对不上、`old == new`
+空操作，8 轮跑废。
+
+**破坏性操作永远不能靠猜。** `undo_edit` 现在必须显式给 `path`，不给就报错并
+列出"哪些文件有可撤回的历史"。
+
+**顺带暴露的第二个洞（t4_dates 4 轮 → 12 轮）**：测试变绿之后它不知道收工，
+跑去读 `money.py`、改 `money.py`——**偏离任务**去了别的模块，这本来是
+`pass_to_pass` 要防的事故。修法：`Agent` 现在知道本任务的目标测试文件
+（`target_test`），目标测试 `exit=0` 时直接在观测末尾喊一声"已经全绿，输出
+`<final>done</final>` 收工"；跑到别的测试文件时明确告诉它"这不是本任务"。
+
+**再加上一条环境事实**：Mac 用电池供电时 GPU 被限速，每轮从 3.3s 涨到 13.2s（4 倍）。
+`evalrun` 现在会记录 `power` 字段并在电池模式下大声警告——跨天的耗时数字本来就没法比，
+不记下来会以为是代码慢了。
+
 | 闸 | 位置 | 挡住的失败 |
 |---|---|---|
 | 写后语法校验 + 自动回滚 | `tools.edit_file` | 编辑"成功"了但文件跑不起来 |
@@ -212,7 +231,8 @@ python lab/evalrun.py --task t2a_money_round --task t2b_money_split --task t5_pa
 | 失败断言前置（`E assert ...` 提到最前，滤掉 dict 拆解噪音） | `tools._failure_digest` | 期望值在实际值旁边，模型却在猜 |
 | 连续失败趋势判定（📉） | `tools._trend` | 看不出自己是在变好还是变坏 |
 | **回归检测（失败集合变大就点名）** | `tools.run_tests` | 把 2 个失败改成了 5 个，还以为在推进 |
-| **`undo_edit` 撤回上一次改动** | `tools.undo_edit` | 改崩之后没有退路，只能在坏地基上加 |
+| **`undo_edit` 撤回上一次改动（path 必填）** | `tools.undo_edit` | 改崩之后没退路；但默认"撤最近一次"会走火 |
+| **完成后收工提示 + 偏离任务提醒** | `agent.run` + `target_test` | 测试绿了还在乱改别的模块 |
 | **死循环熔断（连续 6 轮没有新状态即停）** | `agent.run` + `_state` | 干等上限；也堵住「换工具/撤回」绕过计数 |
 | 重复调用拦截 | `agent.run` | 复读同一个动作 |
 | 已走过状态拦截（专抓 A→B→A） | `agent.run` | 振荡，每次都"略有不同"所以更难抓 |

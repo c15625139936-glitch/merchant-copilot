@@ -43,7 +43,7 @@ SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根�
    只允许运行 pytest。用它来确认修改是否让测试变绿。
 
 5) undo_edit   {{"path": "money.py"}}
-   撤回对该文件的上一次成功改动，回到改动前的内容。path 省略则撤回全局最近一次。
+   撤回对该文件的**上一次**成功改动，回到改动前的内容。path 必填（不填会报错）。
    一旦发现自己把原本能跑的用例改崩了，先撤回，别在坏地基上继续加。
 
 硬性规则：
@@ -141,7 +141,7 @@ def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
 class Agent:
     def __init__(self, root, model="qwen2.5-coder:7b-instruct",
                  base_url="http://127.0.0.1:11434/v1", api_key="ollama",
-                 max_turns=24, budget=24000, verbose=True):
+                 max_turns=24, budget=24000, verbose=True, target_test=None):
         from openai import OpenAI  # 延迟导入，方便离线 mock 测试
         self.root = Path(root).resolve()
         self.tools = Tools(self.root)
@@ -149,6 +149,10 @@ class Agent:
         self.client = OpenAI(base_url=base_url, api_key=api_key)
         self.max_turns = max_turns
         self.budget = budget
+        # 本任务的目标测试文件。用来判断"什么时候算干完了"——
+        # 不说清这件事，模型在测试变绿之后会继续找活干：t4_dates 上好端端
+        # 4 轮能完成的任务，它跑去读 money.py、改 money.py，跑了 12 轮。
+        self.target_test = target_test
         self.verbose = verbose
         self.trace = []
 
@@ -276,6 +280,18 @@ class Agent:
                     pending = time.time() - t_obs
                     if note:
                         obs = f"{obs}\n{note}"
+                    # 明确了目标测试之后，就能替它判断"干完了没有"。
+                    # 不判断的后果：测试绿了它不知道收工，接着去改别的模块
+                    # （t4_dates 就这么去改 money.py，差点撞坏 pass_to_pass）。
+                    if name == "run_tests" and self.target_test:
+                        tried = (spec.get("args") or {}).get("path", "tests").rstrip("/")
+                        if tried == self.target_test and "exit=0" in obs:
+                            obs += (f"\n\n✅ 目标测试 {self.target_test} 已经全绿，"
+                                    "本任务完成。不要再去改别的文件，"
+                                    "现在就输出 <final>done</final> 收工。")
+                        elif tried.endswith(".py") and tried != self.target_test:
+                            obs += (f"\n\n⚠ 你跑的是 {tried}，但本任务的目标测试是 "
+                                    f"{self.target_test}。修别的文件不是这个任务要做的事。")
                     if name in ("read_file", "search"):
                         reads[sig] = reads.get(sig, 0) + 1
                         if reads[sig] >= 3:

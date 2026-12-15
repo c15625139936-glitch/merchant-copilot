@@ -7,6 +7,7 @@
 将是你在 P2 阶段要做的第一个消融实验。
 """
 import ast
+import hashlib
 import json
 import re
 import sys
@@ -159,6 +160,22 @@ class Agent:
         )
         return r.choices[0].message.content or ""
 
+    def _state(self) -> str:
+        """整份工作区的指纹。熔断只看它——不看模型调了哪个工具。
+
+        教训：按"调了什么工具"计数，模型就换一个工具绕过去。
+        先是 read_file（拦一次→读一次），再是 undo_edit（撤回=改动型，把计数清零），
+        同一局能被复活无数遍。按"世界有没有变成新状态"计数，任何工具都绕不过去：
+        撤回是回到**走过的**状态，不算进步。
+        """
+        h = hashlib.sha1()
+        for p in sorted(self.root.rglob("*.py")):
+            if ".git" in p.parts or "__pycache__" in p.parts:
+                continue
+            h.update(str(p.relative_to(self.root)).encode())
+            h.update(p.read_bytes())
+        return h.hexdigest()
+
     def dispatch(self, spec):
         name, args = spec.get("name"), spec.get("args") or {}
         fn = getattr(self.tools, name, None)
@@ -184,8 +201,9 @@ class Agent:
         bad_out = ""
         seen_calls: dict[str, int] = {}
         reads: dict[str, int] = {}
-        blocks = 0          # 连续被拦次数
-        progress = 0        # 最近一次真正改变了工作区的轮次
+        states = {self._state()}   # 走过的所有工作区状态
+        blocks = 0          # 连续多少轮没有产生新状态
+        progress = 0        # 最近一次产生新状态的轮次
         t0 = time.time()
         pending = 0.0       # 上一轮模型思考耗时，写进这一轮的 trace
 
@@ -256,12 +274,6 @@ class Agent:
                     t_obs = time.time()
                     obs = self.dispatch(spec)
                     pending = time.time() - t_obs
-                    if name in ("edit_file", "undo_edit"):
-                        # 只有真正让工作区变了的调用才算"脱困"，才清熔断计数。
-                        # 若让 read_file 也清零，模型就能靠"被拦一次→读一次"无限续命：
-                        # t5_parser#2 正是在 edit 被拦和 read 测试之间来回摆了 6 次。
-                        blocks = 0
-                        progress = turn
                     if note:
                         obs = f"{obs}\n{note}"
                     if name in ("read_file", "search"):
@@ -280,14 +292,20 @@ class Agent:
                              "content": f"<observation>\n{obs}\n</observation>"})
             messages = compact(messages, self.budget)
 
-            # 熔断：连续被拦且工作区一动不动，说明这一局已经死了。
+            # 熔断：连续若干轮工作区没有出现【新】状态，说明这一局已经死了。
             # 干等 max_turns 只是把 400 秒烧成 580 秒，不产生任何信息。
-            if blocks >= 4:
+            # 用状态而不是调用次数：撤回、重读、换一个工具都绕不过它。
+            sig_state = self._state()
+            if sig_state not in states:
+                states.add(sig_state)
+                blocks, progress = 0, turn
+            else:
+                blocks += 1
+            if blocks >= 6:
                 return {"ok": False, "turns": turn,
-                        "final": (f"CIRCUIT_BREAK（连续 {blocks} 次被拦、"
-                                  f"最后一次成功改动停在第 {progress} 轮，"
-                                  f"工作区状态没再变过；已提前结束，"
-                                  f"省下 {self.max_turns - turn} 轮无效等待）")}
+                        "final": (f"CIRCUIT_BREAK（连续 {blocks} 轮工作区没有出现新状态，"
+                                  f"最后一次有新进展在第 {progress} 轮；"
+                                  f"已提前结束，省下 {self.max_turns - turn} 轮无效等待）")}
 
         return {"ok": False, "turns": self.max_turns, "final": self.diagnosis()}
 

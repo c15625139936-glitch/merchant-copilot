@@ -297,7 +297,7 @@ class Agent:
     def __init__(self, root, model="qwen2.5-coder:7b-instruct",
                  base_url="http://127.0.0.1:11434/v1", api_key="ollama",
                  max_turns=24, budget=24000, verbose=True, target_test=None,
-                 native=False):
+                 native=False, repo_map=False):
         from openai import OpenAI  # 延迟导入，方便离线 mock 测试
         self.root = Path(root).resolve()
         self.tools = Tools(self.root)
@@ -313,6 +313,11 @@ class Agent:
         # 换通道，不换任务：native=True 时用 OpenAI tools 协议，
         # 由模型模板生成 JSON 骨架，模型只填字符串。
         self.native = native
+        # repo map：把仓库结构（顶层定义 + import 边）塞进 system prompt。
+        # 治的是 t6 实测出来的那个病——读到 `from report import summarize`
+        # 之后不会去看 report.py。这是唯一一个"模型看不见结构"造成的失败，
+        # 所以也只需要这一个变量。
+        self.repo_map = repo_map
         self.trace = []
 
     # ---- 唯一需要替换就能换模型的地方 ----
@@ -399,6 +404,11 @@ class Agent:
         # 等于给原生模式也塞了一套 <tool> 规则——通道没接上，说明也没对上。
         base = NATIVE_SYSTEM if self.native else SYSTEM
         sys_msg = base.format(root=self.root) + f"\n仓库文件清单：\n{manifest}"
+        if self.repo_map:
+            from repomap import build as build_map
+            sys_msg += ("\n\n仓库结构（自动生成；箭头是 import 关系，"
+                        "顺着它就能找到某个函数到底在哪个文件）：\n"
+                        + build_map(self.root))
         # 开局就把目标测试的失败情况摆到它面前。
         #
         # t6_report 五次全废，一轮都没读过 tests/test_report.py——prompt 里写

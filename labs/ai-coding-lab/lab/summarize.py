@@ -59,11 +59,16 @@ def main():
     # 按 (任务, 通道) 分组：通道不同不能混在一起算通过率
     groups = defaultdict(list)
     for r in rows:
-        key = (r.get("task"), "native" if r.get("native") else "text")
+        cfg = []
+        if r.get("native"):
+            cfg.append("native")
+        if r.get("repo_map"):
+            cfg.append("+map")
+        key = (r.get("task"), " ".join(cfg) or "text")
         groups[key].append(r)
 
     print(f"共 {len(rows)} 次运行，来自 {path}\n")
-    print("| 任务 | 通道 | n | 通过 | 通过率 | 95% 区间 | 轮数(中位/最大) | 秒/轮 | 电源 |")
+    print("| 任务 | 配置 | n | 通过 | 通过率 | 95% 区间 | 轮数(中位/最大) | 秒/轮 | 电源 |")
     print("|---|---|---|---|---|---|---|---|---|")
 
     for (task, chan), rs in sorted(groups.items()):

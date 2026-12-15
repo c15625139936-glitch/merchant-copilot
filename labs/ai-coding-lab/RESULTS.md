@@ -337,6 +337,70 @@ r1 那种"12 轮没碰过目标文件"的失败。**一个协议 bug 吃掉了�
 拆开之后 `t2a` 1/1 通过、`t2b` 0/4。当初的"7B 连四舍五入都不会"是误读——
 **一个任务里塞两个靶点，会把两个靶点的信号搅成一个 0。**
 
+## 第九轮：t6 改成 0/10 之后，终于看清 7B 到底不会什么
+
+开场白带上失败断言之后，t6 从 0/5 变成 0/10，但**轮数从 7 涨到 17/11**——
+信号确实改变了行为（它不再只盯着 `money.py` 转），可还是全灭。轨迹给出了答案：
+
+```
+ 1  read_file  money.py
+ 2  edit_file  money.py（改 quantize）
+ 3  run_tests  tests/test_money_round.py        ← 跑错文件
+ 5  edit_file  money.py（加 import）
+ 6  run_tests  tests/test_report.py             ← 这次跑对了
+ 7  read_file  tests/test_report.py             ← 终于读了测试
+       -> 第 1 行：from report import summarize
+ 8  edit_file  money.py                          ← 读到这条线索，还是回去改 money.py
+14  undo_edit  money.py
+16  undo_edit  money.py
+17  run_tests  tests/test_report.py
+```
+
+**五次运行的文件触碰统计**：`money.py` 五次全碰、`tests/test_report.py` 四次、
+`report.py` **零次**、`fmt.py` **零次**、`fmt_legacy.py` **零次**、`search` **零次**。
+
+结论很干净：**7B 不追 import。** 它读到 `from report import summarize` 读了四次，
+一次也没去看 `report.py`。它是在做"文件名叫什么、prompt 里写过什么"的匹配，
+不是在读代码结构。
+
+**这也解释了为什么前面 6 个任务都能过**：那些 prompt 里直接写着"请修复 `textstat.py`"。
+t6 是第一个必须自己找文件的任务，它当场就跪在第一步。
+
+**所以 t6 是个合格仪器，0% 不是"没空间"而是"最好的地板"**：失败原因正好是
+repo map 唯一能治的那一类——它不知道结构。
+
+## 第十轮：repo map（第一个真正的 P2 消融）
+
+`lab/repomap.py`：用 `ast` 抽每个文件的顶层定义签名 + import 边，压成一段文本
+注入 system prompt。七八个文件、几十行，不需要 tree-sitter 和 PageRank——
+**重要的不是"实现得像不像 Aider"，而是"它能不能因此少走一跳"**。
+
+注入后 system 里多出来的是这段：
+
+```
+fmt.py  ← decimal
+  def fmt_money(x)
+  def fmt_pct(x, nd=1)
+fmt_legacy.py
+  def fmt_money(x)
+report.py  ← fmt
+  def summarize(rows)
+```
+
+`report.py ← fmt` 这一行就是我们十次运行里它一次都没能自己建立的联系。
+
+`evalrun.py --repo-map` 切换，结果行多记 `repo_map` 字段，`summarize` 按
+「任务 × 配置」分组。**只有一个变量：结构在不在 prompt 里。**
+
+**判据（先写死）**：
+
+| 观察 | 结论 |
+|---|---|
+| t6 从 0/10 抬到 ≥3/10 | repo map 有用，**这是本项目第一个被证明有效的 harness 组件** |
+| 仍是 0/10，但**碰过 `fmt.py`** | 结构传到了，可它改不对 → 瓶颈回到能力，和 t2a 同一个病 |
+| 仍是 0/10，`fmt.py` 依然零次 | 地图给了也没用，7B 连"按图索骥"都做不到，这条彻底结案 |
+| t1/t3/t4 出现退化 | map 占了上下文、干扰了简单任务，那就得改成按需注入 |
+
 ## 第八轮读结果：t6 0/5，但原因不是"找不到文件"
 
 `t6_report` 五次全废，轮数 7/7/9/11/11，`p2p=True`（没有撞坏别的模块）。轨迹是：

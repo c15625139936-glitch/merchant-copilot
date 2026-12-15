@@ -80,6 +80,9 @@ def main() -> None:
     ap.add_argument("--api-key", default=os.getenv("LLM_API_KEY", "ollama"))
     ap.add_argument("--max-turns", type=int, default=24)
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--repo-map", dest="repo_map", action="store_true",
+                    help="把仓库结构（顶层定义 + import 边）注入 system prompt。"
+                         "只治'看不见结构'这一类失败，其余全同。")
     ap.add_argument("--native", action="store_true",
                     help="用原生 tool calling（OpenAI tools 协议）代替手写文本协议。"
                          "只有一个变量，其余全同。")
@@ -117,7 +120,8 @@ def main() -> None:
             ag = Agent(root=work, model=args.model, base_url=args.base_url,
                        api_key=args.api_key, max_turns=args.max_turns,
                        verbose=args.verbose, target_test=task["test"],
-                       native=getattr(args, "native", False))
+                       native=getattr(args, "native", False),
+                       repo_map=getattr(args, "repo_map", False))
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -133,6 +137,7 @@ def main() -> None:
                 "task": task["id"], "run": i, "passed": passed,
                 "probe": bool(task.get("probe")), "power": power,
                 "native": bool(getattr(args, "native", False)),
+                "repo_map": bool(getattr(args, "repo_map", False)),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],
                 "secs": round(time.time() - t0, 1),

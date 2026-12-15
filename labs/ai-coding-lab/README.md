@@ -117,7 +117,7 @@ python lab/evalrun.py --task t2a_money_round --task t2b_money_split --task t5_pa
 - `sandbox/<task>_r<n>/trace.json`：完整对话轨迹，排查"它到底卡在哪一步"
 - `sandbox/<task>_r<n>/`：agent 实际改过的代码，可直接 diff 对照
 
-## 护栏（十九道闸，每一道都由一次真实翻车换来的）
+## 护栏（二十道闸，每一道都由一次真实翻车换来的）
 
 **翻车一（42 分钟）**：7B 在 `t2_money` 的 `turn 6` 把三行新代码插进一个**没有缩进**
 的位置，`edit_file` 回了 "OK"，文件从此语法坏掉；之后 33 轮所有 `run_tests` 都是
@@ -233,6 +233,7 @@ python lab/evalrun.py --task t2a_money_round --task t2b_money_split --task t5_pa
 | **回归检测（失败集合变大就点名）** | `tools.run_tests` | 把 2 个失败改成了 5 个，还以为在推进 |
 | **`undo_edit` 撤回上一次改动（path 必填）** | `tools.undo_edit` | 改崩之后没退路；但默认"撤最近一次"会走火 |
 | **完成后收工提示 + 偏离任务提醒** | `agent.run` + `target_test` | 测试绿了还在乱改别的模块 |
+| **JSON 容错（值字符串里的引号自动转义）** | `agent._repair_json` | 贴带引号的代码进 JSON，一整轮被拒 |
 | **死循环熔断（连续 6 轮没有新状态即停）** | `agent.run` + `_state` | 干等上限；也堵住「换工具/撤回」绕过计数 |
 | 重复调用拦截 | `agent.run` | 复读同一个动作 |
 | 已走过状态拦截（专抓 A→B→A） | `agent.run` | 振荡，每次都"略有不同"所以更难抓 |

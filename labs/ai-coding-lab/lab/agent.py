@@ -95,6 +95,75 @@ def _first_json_object(s: str) -> str:
     return ""
 
 
+def _repair_json(raw: str) -> str:
+    """把 7B 最常见的两种 JSON 手误机械修好，而不是让一轮白费。
+
+    t5_parser_r1 就是这么死的：它想改 `seg.partition("=")` 那一行，直接把
+    代码贴进 JSON，**里面的双引号没转义**——`"old": "seg.partition("=")"`。
+    整条消息不是合法 JSON（Expecting ',' delimiter，位置 89），于是这一轮被
+    拒，它就散了：跑去读 money.py、改 money.py、undo 两次、第 10 轮又把同一段
+    坏 JSON 重发一遍。12 轮跑完，它一次都没真正改过 parser.py。
+
+    这不是推理失败，是**协议失败**：工具调用要先满足 JSON 语法，才轮到谈
+    代码理解。模型没法在 JSON 里表达"带引号的代码"，就像人被要求用不能转义的
+    格式描述正则。生产 harness 都在这层做容错（原生 tool calling 干脆让 JSON
+    由模板生成，模型只填字符串）。
+
+    做法：逐字符扫，区分「键字符串」和「值字符串」——
+    - 键的闭引号后面跟着 `:`；值的闭引号后面跟着 `,` `}` `]` 或结尾。
+    - 值字符串内部出现的 `"`，只要后面不接这三个字符，就是在说代码里的引号，
+      自动转义成 \"。
+    - 字符串内部的裸换行 / 制表符，转成 \n / \t（模型常把多行代码直接换行贴进来）。
+    - 收尾的尾随逗号去掉。
+    只有"几乎是合法 JSON、只是字符串内容没转义"才会被救回来；结构性错误照样报错。
+    """
+    out: list[str] = []
+    i, n = 0, len(raw)
+    expect_key = True          # 刚过 { 或 , 时，下一个字符串是键
+    while i < n:
+        ch = raw[i]
+        if ch == '"':
+            j, buf = i + 1, []
+            while j < n:
+                c = raw[j]
+                if c == "\\" and j + 1 < n:
+                    buf.append(raw[j:j + 2]); j += 2; continue
+                if c == '"':
+                    k = j + 1
+                    while k < n and raw[k] in " \t\r\n":
+                        k += 1
+                    closes = (raw[k] == ":") if expect_key else (k >= n or raw[k] in ",}]")
+                    if closes:
+                        break
+                    # 结构性错误不该被"救"：`{"path": "p.py" "old": "x"}` 缺逗号，
+                    # 若当成"值里的引号"吞下去，就会解析出一个 path 里带着
+                    # "old": "x" 的假参数——比报错危险得多。宁可拒。
+                    if not expect_key and re.match(r'\s*\w+"\s*:', raw[j + 1:j + 80]):
+                        raise ValueError("两个键之间漏了逗号")
+                    buf.append('\\"'); j += 1; continue
+                if c == "\n":
+                    buf.append("\\n"); j += 1; continue
+                if c == "\t":
+                    buf.append("\\t"); j += 1; continue
+                if c == "\r":
+                    j += 1; continue
+                buf.append(c); j += 1
+            out.append('"' + "".join(buf) + '"')
+            i = j + 1
+            if expect_key:
+                expect_key = False        # 键读完了，等 ':'
+            continue
+        if ch == ":":
+            out.append(ch); i += 1; expect_key = False; continue
+        if ch == ",":
+            out.append(ch); i += 1; expect_key = True; continue
+        if ch == "{":
+            out.append(ch); i += 1; expect_key = True; continue
+        out.append(ch); i += 1
+    fixed = "".join(out)
+    return re.sub(r",\s*([}\]])", r"\1", fixed)   # 尾随逗号
+
+
 def extract_tool(out: str):
     """返回 (spec, 附带说明)。说明里必须写清「我到底收到了什么」——
     否则模型不知道自己跟规则的差在哪，只会原样重发。"""
@@ -114,8 +183,15 @@ def extract_tool(out: str):
         try:
             spec = ast.literal_eval(raw)      # 容忍单引号 / True / None 这类写法
         except Exception:
-            return None, (f"（不是合法 JSON：{e.msg}，位置 {e.pos}。）"
-                          f"我收到的：{raw[:240]!r}")
+            try:
+                spec = json.loads(_repair_json(raw))
+                note += ("（这一轮我帮你修了 JSON：字符串里的双引号没转义，"
+                         "或者换行没写成反斜杠 n。这次放行，但下次请记得转义。）")
+            except Exception:
+                return None, (f"（不是合法 JSON：{e.msg}，位置 {e.pos}。"
+                              f"位置 {e.pos} 附近是：{raw[max(0, e.pos - 40):e.pos + 40]!r}）\n"
+                              "最常见原因：把代码贴进字符串时，里面的双引号没转义。"
+                              f"我收到的：{raw[:240]!r}")
     if not isinstance(spec, dict):
         return None, f"（里面必须是 JSON 对象，我收到的是 {type(spec).__name__}。）"
     return spec, note

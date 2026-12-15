@@ -13,6 +13,7 @@ ai-coding-lab/
 │   ├── evalrun.py          # 评测器：fail_to_pass + pass_to_pass + trace 落盘
 │   ├── check_llm.py        # 模型体检：端点 / 模型 / 协议 / 上下文
 │   ├── probe_tools.py      # 体检：模型支不支持原生 tool calling（跑 --native 前先问一句）
+│   ├── summarize.py        # 汇总 results.jsonl：通过率 + Wilson 区间 + 轮数分布
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
 │   └── tasks.json          # 3 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
@@ -117,6 +118,22 @@ python lab/evalrun.py --task t2a_money_round --task t2b_money_split --task t5_pa
 - `results.jsonl`：每次运行一行（通过与否、轮数、耗时、失败详情）
 - `sandbox/<task>_r<n>/trace.json`：完整对话轨迹，排查"它到底卡在哪一步"
 - `sandbox/<task>_r<n>/`：agent 实际改过的代码，可直接 diff 对照
+
+## 怎么读结果（别只看通过率）
+
+```
+python lab/summarize.py
+```
+
+它按「任务 × 通道」分组算通过率和 **Wilson 95% 区间**。为什么非要区间：
+
+- `4/5` 的区间是 **38%–96%**，`9/15` 是 **55%–83%**，两个区间大幅重叠——
+  拿这两个数说"提升了"，是在读噪声。
+- 想比较两个配置，各跑 **n≥10**，且**区间不重叠**才算有差别。
+- 电源那一栏不是 `AC` 时，秒/轮 不能跨批次比（电池下会慢 3–4 倍）。
+
+前面十几轮我一直在报 `2/3`、`4/5`、`9/15`——这些数字本身是对的，但**不配区间
+就下不了结论**。这张表就是把"我调了什么"变成"我测出了什么"的那一步。
 
 ## 护栏（二十道闸，每一道都由一次真实翻车换来的）
 

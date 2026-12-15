@@ -90,6 +90,13 @@ def main() -> None:
 
     from agent import Agent  # 延迟导入，保证 --help 不需要模型
 
+    if getattr(args, "native", False):
+        # 这条通道在 qwen2.5-coder:7b-instruct 上已经实测证伪（见 RESULTS 第七轮读结果）：
+        # 它每次都产出结构正确的调用，但就是不肯加 <tool_call> 包裹，而 Ollama
+        # 的解析器只认标签。留着这个开关是给别的模型/端点用的，不是给它。
+        print("⚠ --native：本模型（qwen2.5-coder 系）实测拿不到 tool_calls，"
+              "整轮会退化成纯文本。除非你先跑 probe_tools.py 看到 A 就通，"
+              "否则默认的文本协议才是能用的那条。\n")
     green_before = baseline_green(spec["all_tests"])
     power = power_state()
     print(f"基线绿：{green_before or '（无）'}")

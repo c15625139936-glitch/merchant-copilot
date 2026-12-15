@@ -5,11 +5,11 @@
        所以深底版单独用 #E8755F（3.39:1）。这是一个必须接受的"双色值"妥协。 -->
   <rect x="0" y="0" width="512" height="512" fill="#1F4A3D"/>
   <g fill="none" stroke="#F3EFE6" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="146" y="66" width="220" height="220" rx="10"/>
-    <path d="M176 250 L214 210 L250 222 L326 148"/>
+    <rect x="146" y="66" width="220" height="220" rx="12"/>
+    <path d="M180 240 L218 206 L250 216 L304 168"/>
   </g>
-  <circle cx="336" cy="138" r="16" fill="#E8755F"/>
-  <text x="256" y="404" text-anchor="middle"
+  <circle cx="314" cy="160" r="16" fill="#E8755F"/>
+  <text x="256" y="406" text-anchor="middle"
         font-family="'Source Han Serif SC','Songti SC','STSong',serif"
-        font-size="92" letter-spacing="8" fill="#F3EFE6">掌柜台</text>
+        font-size="84" letter-spacing="10" fill="#F3EFE6">掌柜台</text>
 </svg>

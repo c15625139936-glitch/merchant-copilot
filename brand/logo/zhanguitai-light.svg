@@ -4,11 +4,11 @@
        用途：印刷、名片、报告封面、PPT。底色透明，文字为活字（可编辑），
        正式印刷前把文字转为路径，并核对字体授权。 -->
   <g fill="none" stroke="#1F4A3D" stroke-width="18" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="146" y="66" width="220" height="220" rx="10"/>
-    <path d="M176 250 L214 210 L250 222 L326 148"/>
+    <rect x="146" y="66" width="220" height="220" rx="12"/>
+    <path d="M180 240 L218 206 L250 216 L304 168"/>
   </g>
-  <circle cx="336" cy="138" r="16" fill="#B8432F"/>
-  <text x="256" y="404" text-anchor="middle"
+  <circle cx="314" cy="160" r="16" fill="#B8432F"/>
+  <text x="256" y="406" text-anchor="middle"
         font-family="'Source Han Serif SC','Songti SC','STSong',serif"
-        font-size="92" letter-spacing="8" fill="#1F4A3D">掌柜台</text>
+        font-size="84" letter-spacing="10" fill="#1F4A3D">掌柜台</text>
 </svg>

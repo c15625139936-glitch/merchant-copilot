@@ -178,7 +178,7 @@ def _classify_exit(code: int, out: str) -> str:
 
 class Tools:
     def __init__(self, root: str | Path, stack: bool = False,
-                 exec_trace: bool = False):
+                 exec_trace: bool = False, read_gate: bool = True):
         self.root = Path(root).resolve()
         # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
         # --stack 打开时多给几行 traceback 帧。
@@ -186,6 +186,9 @@ class Tools:
         # 失败摘要里要不要带"这次运行真正跑过哪些文件"。给 wrong-value 类 bug 用：
         # 这类 bug 没有可用的 traceback 帧，只有执行路径。
         self.exec_trace = exec_trace
+        # 读过才允许改。默认开：这是 harness 的基本盘，不是消融项。
+        self.read_gate = read_gate
+        self._seen: set[str] = set()
         self._fail_streak: dict[str, tuple[tuple[str, ...], int]] = {}
         self._failing: dict[str, tuple[str, ...]] = {}
         self._hist: list[dict] = []   # 每次成功改动的快照，供 undo_edit 回滚
@@ -199,6 +202,28 @@ class Tools:
         return p
 
     # --- 工具 1：分页读文件 ---
+    def _read_gate(self, path: str, tool: str) -> str:
+        """改一个文件之前必须先用 read_file 看过它。
+
+        证据来自 t6_report r2：第 8 轮它直接 edit_file fmt.py，`old` 写的是
+        `def format_currency(amount:...` —— fmt.py 里根本没有这个函数，那名字是它
+        凭空编的。近邻提示把真实内容贴回去，它能重试成功，但"先编后改"这个动作
+        本身没被拦住；接着 16 行 → 21 行 → 38 行，它一路**新增函数**，而不是
+        改那一行 `quantize`。
+
+        拦它的成本是一轮 read_file；不拦它的成本是"old 编造 → 重试 → 再编造"
+        的十几轮。这条闸在真实 harness 里也是标配（读过才允许写）。
+        """
+        key = path.strip().lstrip("./")
+        if key in self._seen:
+            return ""
+        cand = [str(x.relative_to(self.root)) for x in self.root.rglob(Path(path).name)]
+        cand = [c for c in cand if c != key]      # 自己不用推荐自己
+        hint = f"\n  你可能想找：{cand[:5]}" if cand else ""
+        return (f"ERROR: 你还没看过 {path} 现在长什么样，不许直接 {tool}。\n"
+                f"  上一次不看就改的后果是 old 里写着文件里根本不存在的函数名，浪费两轮。\n"
+                f"   → 先 read_file {path}（它是几句话的事），看清真实内容再动手。{hint}")
+
     def read_file(self, path: str, start: int = 1, end: int | None = None) -> str:
         p = self._p(path)
         if p.is_dir():
@@ -214,6 +239,7 @@ class Tools:
         if start > n:
             return f"ERROR: start={start} 超出总行数 {n}"
         body = "\n".join(f"{i:>4}| {lines[i - 1]}" for i in range(start, end + 1))
+        self._seen.add(path.strip().lstrip("./"))
         return clip(f"{path}  第 {start}-{end} 行 / 共 {n} 行\n{body}")
 
     # --- 工具 2：唯一匹配替换（比整文件重写稳一个量级） ---
@@ -221,6 +247,10 @@ class Tools:
         p = self._p(path)
         if not p.exists():
             return f"ERROR: 文件不存在 {path}"
+        if self.read_gate:
+            block = self._read_gate(path, "edit_file")
+            if block:
+                return block
         src = p.read_text()
         if old == new:
             return ("ERROR: old 和 new 完全一样，这是空操作——文件不会有任何变化，"
@@ -277,6 +307,10 @@ class Tools:
         给一整块可以重写的文本，如果失败形态变了，瓶颈就在通道；如果
         形态照旧是"给表达式加条件"，那 t2b/t5 就此结案。"""
         p = self._p(path)
+        if p.exists() and self.read_gate:
+            block = self._read_gate(path, "write_file（整文件重写，没看过就写等于盲写）")
+            if block:
+                return block
         if not p.exists():
             return (f"ERROR: 文件不存在 {path}。write_file 只能重写已有文件，"
                     "不能新建——这个沙箱里不该出现新文件。")

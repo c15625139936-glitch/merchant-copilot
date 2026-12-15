@@ -68,6 +68,8 @@ def main():
             cfg.append("+stack")
         if r.get("exec_trace"):
             cfg.append("+exec")
+        if r.get("read_gate"):
+            cfg.append("+gate")
         key = (r.get("task"), " ".join(cfg) or "text")
         groups[key].append(r)
 

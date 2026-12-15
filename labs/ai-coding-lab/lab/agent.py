@@ -298,8 +298,8 @@ class Agent:
                  base_url="http://127.0.0.1:11434/v1", api_key="ollama",
                  max_turns=24, budget=24000, verbose=True, target_test=None,
                  native=False, repo_map=False, stack=False,
-                 exec_trace=False, read_gate=True,
-                 offpath=True, exec_first=False):
+                 exec_trace=True, read_gate=False,
+                 offpath=False, exec_first=True):
         from openai import OpenAI  # 延迟导入，方便离线 mock 测试
         self.root = Path(root).resolve()
         self.tools = Tools(self.root, stack=stack, exec_trace=exec_trace,

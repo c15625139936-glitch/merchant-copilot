@@ -111,26 +111,38 @@ def main() -> None:
     ap.add_argument("--stack", action="store_true",
                     help="失败摘要里带 traceback 调用链（错在哪几个文件、第几行、哪个函数）。"
                          "默认关，保证历史基线可比。")
-    ap.add_argument("--no-offpath", dest="offpath", action="store_false",
-                    help="关掉「你改的文件不在失败执行路径里」这句提醒。"
-                         "保留只为复现基线；它需要 --exec-trace。")
-    ap.add_argument("--no-read-gate", dest="read_gate", action="store_false",
-                    help="关掉「改之前必须先 read_file」这道闸。只为复现历史基线，"
-                         "平时不要关：不看就改的代价是十几轮编造 old。")
+    ap.add_argument("--offpath", dest="offpath", action="store_true",
+                    help="打开「你改的文件不在失败执行路径里」这句提醒。默认关："
+                         "它是负面结论——提醒每局都触发，到访率 45% 反而低于不提醒的 50%。"
+                         "「别去哪」进不了 7B 的决策，「该去哪」排在最前面才进得去。")
+    ap.add_argument("--read-gate", dest="read_gate", action="store_true",
+                    help="打开「改之前必须先 read_file」这道闸。默认关："
+                         "实测与不加闸无差别（到访率 85% vs 80%、轮数 8 vs 8、通过 1 vs 1），"
+                         "而它多花一轮。读过之后照样会抄错 old，所以它治的不是那个病。")
     ap.add_argument("--arm", default="",
                     help="这一批的名字（例如 off / first）。结果行和 trace 归档都带它，"
                          "这样一批一个变量，事后还能按名字对比。")
     ap.add_argument("--exec-first", dest="exec_first", action="store_true",
                     help="把执行路径放到失败断言之【前】。摘要就七八行，位置就是权重。")
-    ap.add_argument("--exec-trace", dest="exec_trace", action="store_true",
-                    help="失败摘要里带执行路径（这次运行真正跑过哪些文件、进了几次）。"
-                         "给 wrong-value 类 bug 用，这类 bug 没有可用的 traceback 帧。")
+    ap.add_argument("--no-exec-trace", dest="exec_trace", action="store_false",
+                    help="关掉失败摘要里的执行路径。默认开：它对 wrong-value 类 bug "
+                         "是唯一能指出「错值来自哪个文件」的证据（t6 到访率 50% → 85% 的"
+                         "前提），不是消融项。关掉只为复现早期基线。")
+    ap.add_argument("--no-exec-first", dest="exec_first", action="store_false",
+                    help="把执行路径放回断言之【下】。默认放在上面：同一句话，"
+                         "位置从下面挪到上面，t6 到访率 50% → 85%、轮数中位 11 → 8。")
     ap.add_argument("--repo-map", dest="repo_map", action="store_true",
                     help="把仓库结构（顶层定义 + import 边）注入 system prompt。"
                          "只治'看不见结构'这一类失败，其余全同。")
     ap.add_argument("--native", action="store_true",
                     help="用原生 tool calling（OpenAI tools 协议）代替手写文本协议。"
                          "只有一个变量，其余全同。")
+    # argparse 会把 help 文本当 % 格式串处理，任何裸 % （如「50% → 85%」）
+    # 都会在 --help 时抛 ValueError。统一转义一次，别在每条 help 里手写 %%。
+    for a in ap._actions:
+        if a.help:
+            a.help = a.help.replace("%", "%%")
+
     args = ap.parse_args()
 
     spec = json.loads((HERE / "tasks.json").read_text())

@@ -43,6 +43,13 @@ def main() -> int:
         return 1
 
     rows = [json.loads(x) for x in RESULTS.read_text().splitlines() if x.strip()]
+    # 去重：同一个（任务, 臂, 轮次）只认最后一条。
+    # 同名臂跑第二遍时，第一遍的行会留在 results.jsonl 里，直接分组会让 n 翻倍、
+    # 通过率被重复计权（第一批就撞上了：每臂 n=20，而实际只跑了 10 次）。
+    dedup: dict[tuple, dict] = {}
+    for r in rows:
+        dedup[(r.get("task"), r.get("arm") or "", r.get("run"))] = r
+    rows = list(dedup.values())
     if tasks:
         rows = [r for r in rows if r.get("task") in tasks]
     if arms:
@@ -75,6 +82,11 @@ def main() -> int:
         offp = sum(r.get("offpath_hit", 0) for r in g)
         print(f"{k[0]:<14}{k[1]:<10}{n:>3}{ok:>6}{f'{lo:.0%}-{hi:.0%}':>13}"
               f"{f'{med:g} / {mx}':>14}{nf:>6}/{n}{nmon:>5}/{n}{gate:>6}{offp:>6}")
+
+    # 电源混用时要单独说一句：轮数可以比，秒/轮不能比。
+    pset = {r.get("power") for k in keys for r in by[k]}
+    if len(pset) > 1:
+        print(f"\n⚠ 这批里混了电源状态 {sorted(pset)}：轮数仍可比，秒/轮不可比。")
 
     print("\n读法（按这个顺序看，别从通过率开始）：")
     print("  1. 闸拦 / 提醒 为 0 → 这条干预根本没被触发，它不可能有效果，先修触发条件。")

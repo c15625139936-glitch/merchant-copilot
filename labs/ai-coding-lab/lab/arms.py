@@ -23,21 +23,25 @@ HERE = Path(__file__).resolve().parent
 
 # 每条臂 = 相对上一条只多一个变量。顺序有意义：相邻两行才能比。
 PRESETS: dict[str, tuple[list[str], str]] = {
-    "exec": (
-        ["--exec-trace", "--no-offpath"],
-        "对照：只有执行路径（+exec-trace 那批 1/10 就是这一档）",
+    "best": (
+        [],
+        "默认即最优组合：执行路径 + 放在断言之【前】（t6 到访 85%、轮数中位 8）",
     ),
-    "off": (
-        ["--exec-trace"],
-        "+offpath（比 exec 多：改错地方时提醒一句）",
+    "nofirst": (
+        ["--no-exec-first"],
+        "−first（比 best 少：执行路径退回断言下面）——测「位置」值多少",
     ),
-    "first": (
-        ["--exec-trace", "--exec-first"],
-        "+first（比 off 多：执行路径挪到断言之前）",
+    "notrace": (
+        ["--no-exec-trace", "--no-exec-first"],
+        "−trace（比 nofirst 少：压根不给执行路径）",
     ),
-    "nogate": (
-        ["--exec-trace", "--exec-first", "--no-read-gate"],
-        "−gate（比 first 少：关掉读后改闸，看这道闸到底值不值一轮）",
+    "gate": (
+        ["--read-gate"],
+        "+gate（比 best 多：读后改闸，已知无差别，留着备查）",
+    ),
+    "offpath": (
+        ["--offpath"],
+        "+offpath（比 best 多：负向提醒，已知无效，留着备查）",
     ),
 }
 
@@ -46,7 +50,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", action="append", required=True)
     ap.add_argument("--runs", type=int, default=10)
-    ap.add_argument("--arms", default="exec,off,first",
+    ap.add_argument("--arms", default="best",
                     help=f"逗号分隔，可选：{', '.join(PRESETS)}")
     args = ap.parse_args()
 

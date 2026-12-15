@@ -178,8 +178,8 @@ def _classify_exit(code: int, out: str) -> str:
 
 class Tools:
     def __init__(self, root: str | Path, stack: bool = False,
-                 exec_trace: bool = False, read_gate: bool = True,
-                 offpath: bool = True, exec_first: bool = False):
+                 exec_trace: bool = True, read_gate: bool = False,
+                 offpath: bool = False, exec_first: bool = True):
         self.root = Path(root).resolve()
         # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
         # --stack 打开时多给几行 traceback 帧。

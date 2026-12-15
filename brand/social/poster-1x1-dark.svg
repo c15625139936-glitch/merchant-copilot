@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1080" width="1080" height="1080" style="max-width:100%;height:auto">
+  <!-- 掌柜台 · 朋友圈分享底图 1:1（深底）
+       纯矢量：折线与红点的几何、字形、版心全部写死，无生成模型误差 -->
+  <rect width="1080" height="1080" fill="#1F4A3D"/>
+
+  <text x="80" y="112" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="20" letter-spacing="8" fill="#F3EFE6" opacity="0.45">经 营 诊 断</text>
+
+  <text x="80" y="258" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="26" letter-spacing="2" fill="#F3EFE6" opacity="0.55">本周 GMV</text>
+
+  <text x="76" y="386" font-family="'Source Han Serif SC','Songti SC','STSong',serif"
+        font-size="116" fill="#F3EFE6">−22.97%</text>
+
+  <line x1="82" y1="436" x2="222" y2="436" stroke="#E8755F" stroke-width="4"/>
+
+  <text x="80" y="524" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="32" fill="#F3EFE6" opacity="0.92">主因：CHAIR-01 库存清零</text>
+
+  <!-- 折线：一次上升带小回落，末端红点接住线 -->
+  <path d="M620 882 L722 780 L792 814 L902 702 L944 660" fill="none"
+        stroke="#F3EFE6" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+  <circle cx="944" cy="660" r="15" fill="#E8755F"/>
+
+  <line x1="80" y1="986" x2="1000" y2="986" stroke="#F3EFE6" stroke-width="1" opacity="0.2"/>
+  <text x="80" y="1026" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="18" letter-spacing="3" fill="#F3EFE6" opacity="0.5">掌柜台 · MERCHANT DESK</text>
+</svg>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1440" width="1080" height="1440" style="max-width:100%;height:auto">
+  <!-- 掌柜台 · 小红书封面 3:4（浅底，方法论钩子） -->
+  <rect width="1080" height="1440" fill="#F3EFE6"/>
+
+  <g fill="none" stroke="#1F4A3D" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="80" y="96" width="132" height="132" rx="7"/>
+    <path d="M103 204 L127 178 L148 186 L188 138"/>
+  </g>
+  <circle cx="200" cy="124" r="10" fill="#B8432F"/>
+
+  <text x="82" y="282" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="12" letter-spacing="5" fill="#1F4A3D" opacity="0.6">MERCHANT DESK</text>
+  <line x1="80" y1="316" x2="1000" y2="316" stroke="#1F4A3D" stroke-width="1" opacity="0.3"/>
+
+  <text font-family="'Source Han Serif SC','Songti SC','STSong',serif" fill="#1F4A3D">
+    <tspan x="78" y="470" font-size="64">把 AI 判读做到</tspan>
+    <tspan x="74" y="580" font-size="92" letter-spacing="2">kappa 0.83</tspan>
+  </text>
+
+  <line x1="80" y1="632" x2="240" y2="632" stroke="#B8432F" stroke-width="4"/>
+
+  <text font-family="'Source Han Sans SC','PingFang SC',sans-serif" fill="#1F4A3D" opacity="0.8">
+    <tspan x="80" y="712" font-size="30">20 篇黄金集，人工盲标复核，</tspan>
+    <tspan x="80" y="762" font-size="30">同一份差评让模型判完再和人工对一遍。</tspan>
+  </text>
+
+  <!-- 三格真相：三个数字落地，不写形容词 -->
+  <g font-family="'Source Han Sans SC','PingFang SC',sans-serif" fill="#1F4A3D">
+    <text x="80" y="940" font-size="16" letter-spacing="2" opacity="0.5">样本</text>
+    <text x="80" y="1000" font-size="46">20 篇</text>
+    <text x="420" y="940" font-size="16" letter-spacing="2" opacity="0.5">人工一致</text>
+    <text x="420" y="1000" font-size="46">19 / 20</text>
+    <text x="760" y="940" font-size="16" letter-spacing="2" opacity="0.5">kappa</text>
+    <text x="760" y="1000" font-size="46">0.83</text>
+  </g>
+  <line x1="80" y1="1036" x2="1000" y2="1036" stroke="#1F4A3D" stroke-width="1" opacity="0.22"/>
+
+  <line x1="80" y1="1330" x2="1000" y2="1330" stroke="#1F4A3D" stroke-width="1" opacity="0.25"/>
+  <text x="80" y="1372" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="18" letter-spacing="3" fill="#1F4A3D" opacity="0.55">掌柜台 · 产业带商家经营诊断</text>
+</svg>

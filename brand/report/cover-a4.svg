@@ -21,7 +21,7 @@
     <text x="120" y="398" font-size="26" fill="#1F4A3D">博远家居旗舰店</text>
 
     <text x="120" y="456" font-size="12" letter-spacing="2" fill="#1F4A3D" opacity="0.5">诊断周期</text>
-    <text x="120" y="488" font-size="26" fill="#1F4A3D">2026-12-01 至 12-14</text>
+    <text x="120" y="488" font-size="26" fill="#1F4A3D">2026.12.01 至 12.14</text>
 
     <text x="120" y="546" font-size="12" letter-spacing="2" fill="#1F4A3D" opacity="0.5">综合评价</text>
     <text x="120" y="578" font-size="21" fill="#1F4A3D">低于同类目均值 6 分</text>
@@ -30,7 +30,7 @@
   <!-- 下段：综合得分 + 14 天折线 -->
   <rect x="120" y="622" width="128" height="112" fill="none" stroke="#B8432F" stroke-width="2"/>
   <text x="184" y="700" text-anchor="middle"
-        font-family="'Source Han Serif SC','Songti SC',serif" font-size="58" fill="#1F4A3D">78</text>
+        font-family="'Source Han Serif SC','Songti SC',serif" font-size="58" font-weight="500" fill="#1F4A3D">78</text>
   <text x="184" y="760" text-anchor="middle"
         font-family="'Source Han Sans SC','PingFang SC',sans-serif" font-size="12"
         letter-spacing="2" fill="#1F4A3D" opacity="0.55">综合得分</text>
@@ -47,7 +47,7 @@
   <!-- 盖章位：真的留空，不画假章 -->
   <rect x="452" y="700" width="68" height="68" fill="none" stroke="#B8432F"
         stroke-width="1" stroke-dasharray="4 4"/>
-  <text x="486" y="788" text-anchor="middle"
+  <text x="486" y="782" text-anchor="middle"
         font-family="'Source Han Sans SC','PingFang SC',sans-serif" font-size="10"
         letter-spacing="1" fill="#B8432F" opacity="0.7">盖章</text>
 

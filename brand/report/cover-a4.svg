@@ -30,8 +30,8 @@
   <!-- 下段：综合得分 + 14 天折线 -->
   <rect x="120" y="622" width="128" height="112" fill="none" stroke="#B8432F" stroke-width="2"/>
   <text x="184" y="700" text-anchor="middle"
-        font-family="'Source Han Serif SC','Songti SC',serif" font-size="58" font-weight="500" fill="#1F4A3D">78</text>
-  <text x="184" y="760" text-anchor="middle"
+        font-family="'Source Han Serif SC','Songti SC',serif" font-size="58" font-weight="500" fill="#1F4A3D">71</text>
+  <text x="184" y="752" text-anchor="middle"
         font-family="'Source Han Sans SC','PingFang SC',sans-serif" font-size="12"
         letter-spacing="2" fill="#1F4A3D" opacity="0.55">综合得分</text>
 
@@ -51,10 +51,11 @@
         font-family="'Source Han Sans SC','PingFang SC',sans-serif" font-size="10"
         letter-spacing="1" fill="#B8432F" opacity="0.7">盖章</text>
 
-  <!-- 页脚 -->
-  <line x1="120" y1="802" x2="475" y2="802" stroke="#1F4A3D" stroke-width="1" opacity="0.25"/>
-  <text x="120" y="822" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
-        font-size="9.5" fill="#1F4A3D" opacity="0.5">
-    数据口径：20 篇黄金集评测 + 人工盲标复核（Cohen's kappa 0.83）｜ 本报告不构成经营承诺
-  </text>
+  <!-- 页脚：两行，经营分口径与判读一致度分开说 -->
+  <line x1="120" y1="786" x2="475" y2="786" stroke="#1F4A3D" stroke-width="1" opacity="0.25"/>
+  <g font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+     font-size="8.5" fill="#1F4A3D" opacity="0.5">
+    <text x="120" y="802">口径：经营健康分由 14 天经营数据五维加权（eval/report_score.py）</text>
+    <text x="120" y="818">AI 判读一致度 0.78（人工盲标 19/20，Cohen's kappa 0.83）｜ 本报告不构成经营承诺</text>
+  </g>
 </svg>

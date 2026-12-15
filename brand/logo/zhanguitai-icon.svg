@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- 掌柜台 ｜ 应用图标 / favicon 简化版（64px 起点）
+       缩小后原则：去掉印章抖边与文字，只留折线 + 放大后的端点。
+       线宽 5、点半径 6，保证 16px 时仍能分辨两个元素。 -->
+  <rect width="64" height="64" rx="14" fill="#1F4A3D"/>
+  <path d="M13 46 L23 34 L32 37 L48 18" fill="none" stroke="#F3EFE6"
+        stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="50" cy="16" r="6" fill="#E8755F"/>
+</svg>

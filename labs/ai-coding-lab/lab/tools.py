@@ -50,11 +50,15 @@ def _failure_digest(out: str) -> str:
     "有失败"三个字，看不到差在哪 —— 于是它去猜实现，猜错方向越走越远。
     """
     errs, fails = [], []
+    NOISE = ("Omitting", "Left contains", "Right contains", "Use -v",
+             "Full diff", "At index", "{", "[", "(", "'", '"', ",", "-")
     for line in out.splitlines():
         s = line.strip()
         if s.startswith("E "):
             e = s[2:].strip()
-            if e and e not in errs:
+            # pytest 会把 dict 比较拆成四五行解释（Omitting 1 identical items…），
+            # 这些不是"期望 vs 实际"，全塞进去反而把真正那一行 assert 淹掉。
+            if e and e not in errs and not e.startswith(NOISE):
                 errs.append(e)
         elif s.startswith("FAILED"):
             name = s.split("::")[-1].split(" ")[0]
@@ -108,6 +112,7 @@ class Tools:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
         self._fail_streak: dict[str, tuple[tuple[str, ...], int]] = {}
+        self.last_digest: str = ""
 
     # --- 内部：把用户给的相对路径锁死在 workspace 内 ---
     def _p(self, path: str) -> Path:
@@ -257,6 +262,9 @@ class Tools:
         except subprocess.TimeoutExpired:
             return "ERROR: pytest 超时（180s）"
         out_text = r.stdout + r.stderr
+        # 记住最近一次失败的断言：拦截打转时要把这几行直接贴给模型。
+        # 只说「你绕圈了，去看断言」，等于让它自己去挖——它挖过，没挖出来。
+        self.last_digest = "" if r.returncode == 0 else _failure_digest(out_text)
         body = (f"$ {' '.join(cmd)}\nexit={r.returncode}\n"
                 f"{_classify_exit(r.returncode, out_text)}"
                 f"{self._trend(path, r.returncode, out_text)}"

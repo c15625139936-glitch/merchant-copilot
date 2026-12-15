@@ -178,6 +178,7 @@ class Agent:
         last_sig = None
         bad_out = ""
         seen_calls: dict[str, int] = {}
+        reads: dict[str, int] = {}
 
         for turn in range(1, self.max_turns + 1):
             out = self.chat(messages)
@@ -205,26 +206,47 @@ class Agent:
                 bad_out = ""
                 sig = json.dumps(spec, sort_keys=True, ensure_ascii=False)
                 target = (spec.get("args") or {}).get("path", "目标文件")
+                name = spec.get("name")
                 # 打转闸：① 上一轮完全一样；② 对文件做过的同一个 edit 又来一次。
                 # ② 专门抓 A→B→A→B 振荡——它在两个写法之间来回换，每次都不同，
                 # 所以只查"连续相同"抓不到，必须记住走过哪些状态。
-                if sig == last_sig or (spec.get("name") == "edit_file"
-                                       and sig in seen_calls):
+                #
+                # 硬约束：只有**改动型**调用才拦。
+                # 只读工具（read_file / search / run_tests）是模型脱困的唯一通道，
+                # 拦它就是把自己给的"下一步"堵死：t5_parser#1 里它照着提示去
+                # read_file tests/，结果被"和上一轮完全一样"连拦 15 次，
+                # last_sig 冻在那一轮再也不动，剩下 16 轮全是死循环。
+                if name == "edit_file" and (sig == last_sig or sig in seen_calls):
                     why = ("它和你上一轮发出的完全一样"
                            if sig == last_sig else
                            f"它和你在第 {seen_calls[sig]} 轮发出的 edit_file 完全一样")
-                    obs = (f"ERROR: 这个调用被拦下、没有执行——{why}。\n"
-                           "你在几个状态之间来回摆，说明这条思路永远过不了这组测试。"
-                           "继续微调同一行没有意义。下一步二选一：\n"
-                           f"  ① read_file {target} 或 tests/ 下对应测试，"
-                           "看断言到底要求什么（期望值 vs 实际值）；\n"
-                           "  ② 换一个实现方式（换 API / 换数据类型）再试。")
+                    parts = [f"ERROR: 这个调用被拦下、没有执行——{why}。",
+                             "你在一处来回摆，继续微调同一行不会让测试变绿。"]
+                    if self.tools.last_digest:
+                        dg = self.tools.last_digest.rstrip()
+                        if dg.startswith("❗失败断言"):
+                            dg = dg.split("\n", 1)[1] if "\n" in dg else ""
+                        if dg.strip():
+                            parts.append("你正在失败的断言（原样贴给你，别再猜）：\n" + dg)
+                    parts.append("下一步二选一：\n"
+                                 f"  ① read_file {target} 或 tests/ 下对应测试，"
+                                 "逐字看期望值 vs 实际值；\n"
+                                 "  ② 换实现结构：如果你连续两次都只改同一个表达式，"
+                                 "缺的多半是【新语句】（if 分支 / 提前退出 / 换个数据结构），"
+                                 "不是把这个表达式改得更好看。")
+                    obs = "\n".join(parts)
                 else:
                     seen_calls[sig] = turn
                     last_sig = sig
                     obs = self.dispatch(spec)
                     if note:
                         obs = f"{obs}\n{note}"
+                    if name in ("read_file", "search"):
+                        reads[sig] = reads.get(sig, 0) + 1
+                        if reads[sig] >= 3:
+                            obs = (f"{obs}\n\n⚠ 同一份内容你已经读了 {reads[sig]} 次，"
+                                   "文件没变过。再读一遍不会带来新信息——"
+                                   "现在需要的是改动，或者换一个思路。")
 
             self.trace.append({"turn": turn, "type": "observation", "text": obs})
             if self.verbose:

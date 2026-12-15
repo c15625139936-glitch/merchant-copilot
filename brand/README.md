@@ -58,11 +58,11 @@ Miora 账号总积分 250，出两版 Logo 后剩 205。**这改变了路线**�
 
 - [x] `brand-01-logo.png` Logo 主标（浅底 / 深底各一版，Miora 已出）
 - [x] 矢量母版：`brand/logo/*.svg`（浅底 / 深底 / 图标）
-- [ ] `brand-02-icon.png` 应用图标 1:1
-- [ ] `brand-03-kv.png` 主视觉 16:9
-- [ ] `brand-04-report-cover.png` 诊断报告封面 A4 竖版
-- [ ] `brand-05-poster-square.png` 朋友圈海报 1:1
-- [ ] `brand-06-poster-34.png` 小红书封面 3:4
+- [x] `brand-01-icon.svg` 应用图标（矢量 `brand/logo/zhanguitai-icon.svg`，去印章只留折线）
+- [x] `brand-03-kv.svg` 主视觉 16:9（矢量，`brand/kv/kv-dark-1920x1080.svg`）
+- [x] `brand-04-report-cover.svg` 诊断报告封面 A4（矢量，`brand/report/cover-a4.svg`，得分 71）
+- [x] `brand-05-poster-square.svg` 朋友圈海报 1:1（矢量，`brand/social/poster-1x1-dark.svg`）
+- [x] `brand-06-poster-34.svg` 小红书封面 3:4（矢量，`brand/social/poster-3x4-light.svg`）
 - [ ] `brand-07-header.png` 公众号头图 2.35:1
 - [ ] `brand-08-onepager.png` 交付包单页（含五档定价）
 

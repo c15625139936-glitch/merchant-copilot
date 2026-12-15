@@ -70,6 +70,8 @@ def main():
             cfg.append("+exec")
         if r.get("read_gate"):
             cfg.append("+gate")
+        if r.get("offpath"):
+            cfg.append("+offpath")
         key = (r.get("task"), " ".join(cfg) or "text")
         groups[key].append(r)
 

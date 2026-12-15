@@ -145,7 +145,8 @@ python lab/summarize.py
 | `--repo-map` | 仓库结构地图（谁 import 谁、每个文件有哪些函数） | **无效**：t6 0/10 → 0/10，轮数中位 8 → 7，工程基准无退化 |
 | `--stack` | traceback 调用栈帧 | **wrong-value 类 bug 没有栈**：异常在测试 assert 上产生，`fmt.py` 从未成为一帧。只对抛异常的任务有用 |
 | `--exec-trace` | 这次运行**真正跑过的文件**及进入次数 | **有效但不够**：t6 0/10 → 1/10，`fmt.py` 触碰 0 → 5/10，诱饵 0/10（自动失效）；轮数中位 8 → 10 |
-| `--no-read-gate` | 关掉"改之前必须先 read_file" | 默认**开**，这是第二十一道闸，不是消融项 |
+| `--no-read-gate` | 关掉"改之前必须先 read_file" | 第二十一道闸，默认**开**。实测对 t6 **测不出效果**（0/10，`fmt.py` 仍 5/10），但拦住了"凭空编 old" |
+| `--no-offpath` | 关掉"改的文件不在失败执行路径里"这句提醒 | 默认**开**，需要 `--exec-trace`。见 RESULTS 第十五轮 |
 | `--native` | 原生 tool calling（OpenAI tools 协议） | **证伪**：模型不肯输出 `<tool_call>` 包裹标签，拿不到 `tool_calls` |
 
 判据都在跑之前写死在 `RESULTS.md` 里。**同一批次只许开一个开关**，

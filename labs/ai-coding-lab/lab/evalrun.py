@@ -83,6 +83,9 @@ def main() -> None:
     ap.add_argument("--stack", action="store_true",
                     help="失败摘要里带 traceback 调用链（错在哪几个文件、第几行、哪个函数）。"
                          "默认关，保证历史基线可比。")
+    ap.add_argument("--no-offpath", dest="offpath", action="store_false",
+                    help="关掉「你改的文件不在失败执行路径里」这句提醒。"
+                         "保留只为复现基线；它需要 --exec-trace。")
     ap.add_argument("--no-read-gate", dest="read_gate", action="store_false",
                     help="关掉「改之前必须先 read_file」这道闸。只为复现历史基线，"
                          "平时不要关：不看就改的代价是十几轮编造 old。")
@@ -133,7 +136,8 @@ def main() -> None:
                        repo_map=getattr(args, "repo_map", False),
                        stack=getattr(args, "stack", False),
                        exec_trace=getattr(args, "exec_trace", False),
-                       read_gate=getattr(args, "read_gate", True))
+                       read_gate=getattr(args, "read_gate", True),
+                       offpath=getattr(args, "offpath", True))
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -153,6 +157,7 @@ def main() -> None:
                 "stack": bool(getattr(args, "stack", False)),
                 "exec_trace": bool(getattr(args, "exec_trace", False)),
                 "read_gate": bool(getattr(args, "read_gate", True)),
+                "offpath": bool(getattr(args, "offpath", True)),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],
                 "secs": round(time.time() - t0, 1),

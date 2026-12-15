@@ -117,7 +117,7 @@ def _failure_digest(out: str, stack: bool = False) -> str:
 EXEC_SENTINEL = "__EXEC_TRACE__"
 
 
-def _exec_paths(out: str) -> tuple[str, str]:
+def _exec_paths(out: str) -> tuple[str, str, set[str]]:
     """从 _tracepytest 的输出里摘出执行路径，并把哨兵行从正文里删掉。
 
     返回 (执行路径摘要, 清理后的输出)。哨兵必须删干净：模型会把
@@ -134,12 +134,12 @@ def _exec_paths(out: str) -> tuple[str, str]:
         kept.append(line)
     clean = "\n".join(kept)
     if not hits:
-        return "", clean
+        return "", clean, set()
     # 按进入次数降序：跑得最多的文件最可能是元凶（测试文件已被 _tracepytest 排除）
     items = sorted(hits.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
     desc = "、".join(f"{p}×{n}" for p, n in items)
     return (f"  执行路径（这次运行真正跑过的文件，数字是进入次数；"
-            f"断言里的错值就是它们算出来的）：\n    {desc}\n"), clean
+            f"断言里的错值就是它们算出来的）：\n    {desc}\n"), clean, set(hits)
 
 
 def _failing_names(out: str) -> tuple[str, ...]:
@@ -178,7 +178,8 @@ def _classify_exit(code: int, out: str) -> str:
 
 class Tools:
     def __init__(self, root: str | Path, stack: bool = False,
-                 exec_trace: bool = False, read_gate: bool = True):
+                 exec_trace: bool = False, read_gate: bool = True,
+                 offpath: bool = True):
         self.root = Path(root).resolve()
         # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
         # --stack 打开时多给几行 traceback 帧。
@@ -188,6 +189,11 @@ class Tools:
         self.exec_trace = exec_trace
         # 读过才允许改。默认开：这是 harness 的基本盘，不是消融项。
         self.read_gate = read_gate
+        # 最近一次失败测试的执行路径（-exec-trace 才有），用来判断"你刚改的文件
+        # 与这次失败有没有关系"。
+        self._last_exec: set[str] = set()
+        self._offpath_warned: set[str] = set()
+        self.offpath = offpath
         self._seen: set[str] = set()
         self._fail_streak: dict[str, tuple[tuple[str, ...], int]] = {}
         self._failing: dict[str, tuple[str, ...]] = {}
@@ -202,6 +208,28 @@ class Tools:
         return p
 
     # --- 工具 1：分页读文件 ---
+    def _offpath(self, path: str) -> str:
+        """你刚改的文件，不在这次失败的执行路径里。
+
+        t6 的病灶就在这里：10 局里 9 局都在 `money.py` 上，r4 一局碰它 8 次、
+        `fmt.py` 0 次。prompt 写着"金额四舍五入"，`money.py` 的文件名 + 文档字符串
+        跟它三重对齐，执行路径那行摘要在它眼里是脚注。
+
+        所以换一种说法：不告诉它该去哪，只告诉它**刚去的这地方跟这次失败无关**。
+        这是负向信号，不泄露答案（执行路径本来就贴在摘要里），且只在真的跑偏时出现
+        一次——劝告重复三次就变成噪声。
+        """
+        if not self.offpath or not self.exec_trace or not self._last_exec:
+            return ""
+        key = path.strip().lstrip("./")
+        if key in self._last_exec or key in self._offpath_warned:
+            return ""
+        self._offpath_warned.add(key)
+        return (f"\n❗ 注意：{path} 不在这次失败的执行路径里"
+                f"（跑过的是 {', '.join(sorted(self._last_exec)[:4])}）。\n"
+                f"  它没参与算出那个错值，所以改它不会让那个断言变绿——"
+                f"改完照样红是正常的，别在这个文件上继续试第二处。\n")
+
     def _read_gate(self, path: str, tool: str) -> str:
         """改一个文件之前必须先用 read_file 看过它。
 
@@ -294,7 +322,8 @@ class Tools:
                     f"请先 read_file {path} 看真实内容，"
                     f"再用【带缩进的整行】做 old 重新替换。")
         self._hist.append({"path": path, "before": src, "how": "exact"})
-        return f"OK: 已替换 {path} 中 1 处。文件现在共 {len(p.read_text().splitlines())} 行。"
+        return (f"OK: 已替换 {path} 中 1 处。文件现在共 "
+                f"{len(p.read_text().splitlines())} 行。" + self._offpath(path))
 
     # --- 工具 6：整文件重写（唯一还没验证过的变量） ---
     def write_file(self, path: str, content: str) -> str:
@@ -336,7 +365,8 @@ class Tools:
             warn = (f"\n⚠ 原文件 {old_n} 行，你写成了 {new_n} 行。如果只是要改一处，"
                     "你很可能把文件里别的内容删掉了——立刻 run_tests，一旦发现多出"
                     f"失败用例，用 undo_edit(\"{path}\") 撤回。")
-        return f"OK: 已整文件重写 {path}（{old_n} 行 → {new_n} 行）。{warn}"
+        return (f"OK: 已整文件重写 {path}（{old_n} 行 → {new_n} 行）。{warn}"
+                + self._offpath(path))
 
     # --- 工具 5：撤回上一次改动（模型改坏了自己退不回去，就必须给它一扇门） ---
     def undo_edit(self, path: str = "") -> str:
@@ -454,7 +484,7 @@ class Tools:
         out_text = r.stdout + r.stderr
         exec_desc = ""
         if self.exec_trace:
-            exec_desc, out_text = _exec_paths(out_text)
+            exec_desc, out_text, self._last_exec = _exec_paths(out_text)
             if r.returncode == 0:
                 # 通过了就没什么要指路的，别往绿局里塞噪声。
                 exec_desc = ""

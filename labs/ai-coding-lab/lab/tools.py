@@ -112,6 +112,8 @@ class Tools:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
         self._fail_streak: dict[str, tuple[tuple[str, ...], int]] = {}
+        self._failing: dict[str, tuple[str, ...]] = {}
+        self._hist: list[dict] = []   # 每次成功改动的快照，供 undo_edit 回滚
         self.last_digest: str = ""
 
     # --- 内部：把用户给的相对路径锁死在 workspace 内 ---
@@ -162,6 +164,7 @@ class Tools:
                 if err:
                     p.write_text(src)
                     return (f"ERROR: 忽略缩进能对上，但替换后语法错误，已回滚。\n{err}")
+                self._hist.append({"path": path, "before": src, "how": "fuzzy"})
                 return ("OK: 精确匹配没找到，按【忽略缩进】唯一对上，"
                         "已套用文件里原有的缩进完成替换。"
                         f"文件现在共 {len(p.read_text().splitlines())} 行。\n"
@@ -185,7 +188,31 @@ class Tools:
                     f"{err}\n"
                     f"请先 read_file {path} 看真实内容，"
                     f"再用【带缩进的整行】做 old 重新替换。")
+        self._hist.append({"path": path, "before": src, "how": "exact"})
         return f"OK: 已替换 {path} 中 1 处。文件现在共 {len(p.read_text().splitlines())} 行。"
+
+    # --- 工具 5：撤回上一次改动（模型改坏了自己退不回去，就必须给它一扇门） ---
+    def undo_edit(self, path: str = "") -> str:
+        """把最近一次成功的 edit 撤掉。Aider 靠 git 提交、Claude Code 靠快照，
+        这里用最简单的一层栈——够用，也够让 7B 看懂。"""
+        idx = None
+        for i in range(len(self._hist) - 1, -1, -1):
+            if not path or self._hist[i]["path"] == path:
+                idx = i
+                break
+        if idx is None:
+            return (f"ERROR: 没有可撤回的改动{'（' + path + ' 上没改过）' if path else ''}。"
+                    "文件现在就是最初的样子。")
+        rec = self._hist.pop(idx)
+        p = self._p(rec["path"])
+        p.write_text(rec["before"])
+        # 撤回之后"之前哪些是绿的"这个基准就不成立了，必须清掉，
+        # 否则下一次 run_tests 会误报"你弄坏了 X"——它明明是在往后退。
+        self._failing.clear()
+        self._fail_streak.clear()
+        return (f"OK: 已撤回对 {rec['path']} 的上一次改动，文件恢复成改动前的内容"
+                f"（共 {len(rec['before'].splitlines())} 行）。\n"
+                "下一步：run_tests 确认是否回到了改动前的状态，然后再想新办法。")
 
     def _fuzzy(self, src: str, old: str, new: str):
         """忽略缩进找唯一位置，按文件里原有的缩进套用。返回 (新全文|None, 命中数)。"""
@@ -265,7 +292,23 @@ class Tools:
         # 记住最近一次失败的断言：拦截打转时要把这几行直接贴给模型。
         # 只说「你绕圈了，去看断言」，等于让它自己去挖——它挖过，没挖出来。
         self.last_digest = "" if r.returncode == 0 else _failure_digest(out_text)
+        names = () if r.returncode == 0 else _failing_names(out_text)
+        prev = self._failing.get(path)          # None = 这组测试还没跑过，无从比较
+        regressed = tuple(n for n in names if prev is not None and n not in prev)
+        self._failing[path] = names
+        # 回归闸：失败集合【变大】是最强的一条证据——它说明你刚才改坏了一个
+        # 原本是绿的用例。模型自己看不出这件事（它只看到"有失败"），
+        # 于是会继续微调同一个表达式，把 2 个失败调成 5 个。
+        regress = ""
+        if regressed and r.returncode != 0:
+            was = "之前是全绿的" if not prev else "之前是绿的"
+            regress = (f"❗【你把原本通过的用例弄坏了】{', '.join(regressed[:4])}"
+                       f"{' 等' if len(regressed) > 4 else ''} {was}，"
+                       f"现在挂了——这不是「还没修完」，是你最近一次改动引入的回归。\n"
+                       f"   → 调 undo_edit（不传 path 就撤回最近一次改动）"
+                       f"回到上一个状态，再换思路重做，别在这个改坏的地基上继续加。\n")
         body = (f"$ {' '.join(cmd)}\nexit={r.returncode}\n"
+                f"{regress}"
                 f"{_classify_exit(r.returncode, out_text)}"
                 f"{self._trend(path, r.returncode, out_text)}"
                 f"{r.stdout.strip()}\n{r.stderr.strip()}")

@@ -1,4 +1,4 @@
-"""最小可运行的 coding agent：一个循环 + 四个工具 + 上下文预算。
+"""最小可运行的 coding agent：一个循环 + 五个工具 + 上下文预算。
 
 刻意不用原生 function calling，改用【文本协议】：
   <tool>{"name": "...", "args": {...}}</tool>
@@ -10,6 +10,7 @@ import ast
 import json
 import re
 import sys
+import time
 from pathlib import Path
 
 from tools import Tools, clip
@@ -39,6 +40,10 @@ SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根�
 
 4) run_tests   {{"path": "tests/test_money.py"}}
    只允许运行 pytest。用它来确认修改是否让测试变绿。
+
+5) undo_edit   {{"path": "money.py"}}
+   撤回对该文件的上一次成功改动，回到改动前的内容。path 省略则撤回全局最近一次。
+   一旦发现自己把原本能跑的用例改崩了，先撤回，别在坏地基上继续加。
 
 硬性规则：
 - 绝对不许修改 tests/ 目录下的任何文件。测试就是需求说明书。
@@ -159,7 +164,7 @@ class Agent:
         fn = getattr(self.tools, name, None)
         if fn is None or name == "list_files":
             return (f"ERROR: 未知工具 {name!r}。可用："
-                    "read_file / edit_file / search / run_tests")
+                    "read_file / edit_file / search / run_tests / undo_edit")
         if not isinstance(args, dict):
             return "ERROR: args 必须是对象"
         try:
@@ -179,12 +184,19 @@ class Agent:
         bad_out = ""
         seen_calls: dict[str, int] = {}
         reads: dict[str, int] = {}
+        blocks = 0          # 连续被拦次数
+        progress = 0        # 最近一次真正改变了工作区的轮次
+        t0 = time.time()
+        pending = 0.0       # 上一轮模型思考耗时，写进这一轮的 trace
 
         for turn in range(1, self.max_turns + 1):
+            t_chat = time.time()
             out = self.chat(messages)
-            self.trace.append({"turn": turn, "type": "assistant", "text": out})
+            dt = time.time() - t_chat
+            self.trace.append({"turn": turn, "type": "assistant", "text": out,
+                               "dt": round(dt, 2), "obs_dt": round(pending, 2)})
             if self.verbose:
-                print(f"\n--- turn {turn} ---\n{out[:600]}")
+                print(f"\n--- turn {turn} ({dt:.1f}s) ---\n{out[:600]}")
 
             m_final = FINAL_RE.search(out)
             if m_final:
@@ -228,17 +240,28 @@ class Agent:
                             dg = dg.split("\n", 1)[1] if "\n" in dg else ""
                         if dg.strip():
                             parts.append("你正在失败的断言（原样贴给你，别再猜）：\n" + dg)
-                    parts.append("下一步二选一：\n"
+                    parts.append("下一步三选一：\n"
                                  f"  ① read_file {target} 或 tests/ 下对应测试，"
                                  "逐字看期望值 vs 实际值；\n"
                                  "  ② 换实现结构：如果你连续两次都只改同一个表达式，"
                                  "缺的多半是【新语句】（if 分支 / 提前退出 / 换个数据结构），"
-                                 "不是把这个表达式改得更好看。")
+                                 "不是把这个表达式改得更好看；\n"
+                                 f"  ③ undo_edit（path=\"{target}\"）撤回上一次改动，"
+                                 "回到上一个还能编译的状态再重做。")
                     obs = "\n".join(parts)
+                    blocks += 1
                 else:
                     seen_calls[sig] = turn
                     last_sig = sig
+                    t_obs = time.time()
                     obs = self.dispatch(spec)
+                    pending = time.time() - t_obs
+                    if name in ("edit_file", "undo_edit"):
+                        # 只有真正让工作区变了的调用才算"脱困"，才清熔断计数。
+                        # 若让 read_file 也清零，模型就能靠"被拦一次→读一次"无限续命：
+                        # t5_parser#2 正是在 edit 被拦和 read 测试之间来回摆了 6 次。
+                        blocks = 0
+                        progress = turn
                     if note:
                         obs = f"{obs}\n{note}"
                     if name in ("read_file", "search"):
@@ -256,6 +279,15 @@ class Agent:
             messages.append({"role": "user",
                              "content": f"<observation>\n{obs}\n</observation>"})
             messages = compact(messages, self.budget)
+
+            # 熔断：连续被拦且工作区一动不动，说明这一局已经死了。
+            # 干等 max_turns 只是把 400 秒烧成 580 秒，不产生任何信息。
+            if blocks >= 4:
+                return {"ok": False, "turns": turn,
+                        "final": (f"CIRCUIT_BREAK（连续 {blocks} 次被拦、"
+                                  f"最后一次成功改动停在第 {progress} 轮，"
+                                  f"工作区状态没再变过；已提前结束，"
+                                  f"省下 {self.max_turns - turn} 轮无效等待）")}
 
         return {"ok": False, "turns": self.max_turns, "final": self.diagnosis()}
 

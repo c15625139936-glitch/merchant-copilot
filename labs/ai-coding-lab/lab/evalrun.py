@@ -94,11 +94,16 @@ def main() -> None:
 
             ok_fail, ok_reg, detail = score(work, task["test"], others)
             passed = ok_fail and ok_reg
+            # 每轮耗时单独记一条：总时长没法区分"轮数多"和"每轮变慢"，
+            # 而这两件事的修法完全不同（压缩上下文 vs 换机器/换模型）。
+            dts = [t.get("dt", 0) for t in ag.trace if t.get("dt")]
             row = {
                 "task": task["id"], "run": i, "passed": passed,
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],
                 "secs": round(time.time() - t0, 1),
+                "turn_secs": dts,
+                "secs_per_turn": round(sum(dts) / len(dts), 1) if dts else None,
                 "detail": "" if passed else detail,
             }
             (work / "trace.json").write_text(
@@ -108,8 +113,9 @@ def main() -> None:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
             rows.append(row)
             flag = "PASS" if passed else "FAIL"
+            sp = f"{row['secs_per_turn']}s/轮" if row["secs_per_turn"] else ""
             print(f"[{flag}] {task['id']}#{i}  turns={row['turns']}  {row['secs']}s  "
-                  f"f2p={ok_fail} p2p={ok_reg}")
+                  f"{sp}  f2p={ok_fail} p2p={ok_reg}")
 
     if not rows:
         return

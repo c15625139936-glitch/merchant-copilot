@@ -72,12 +72,35 @@
 2. **拦住时必须交出新信息**：把最近一次失败的断言原文直接贴进拦截文案（`Tools.last_digest`），
    并点明"连续两次只改同一个表达式"意味着缺的是**新语句**而不是更好的表达式。
 
-复盘任何一次失败都用这一段（把 `_r0` 换成本次实际落盘的运行序号）：
+**第三轮复盘（`t5_parser_r2`，修完自锁之后）→ 拦截正确了，但它把代码改崩了却退不回去。**
+
+| run | 轮数 | 耗时 | 每轮 | 结果 |
+|---|---|---|---|---|
+| #0 | 6 | 71.6s | 11.9s | PASS |
+| #1 | 5 | 52.2s | 10.4s | PASS |
+| #2 | 24 | 580.6s | 24.2s | FAIL（第 10 轮起 `UnboundLocalError`，5 个用例全崩）|
+
+这回第 4–12 轮它走的方向是**对的**（加 `if not seg.strip(): continue`、加
+`if "=" not in seg: continue`），第 10 轮写成 `if "=" not in seg or not k.strip():`
+——`k` 要到下一行才赋值，`UnboundLocalError`，2 个失败变成 5 个全崩。
+
+之后第 14–24 轮：改同一块 → 被拦 → 读测试 → 再改 → 被拦。**拦截行为已经正确**
+（读文件全部放行，不再自锁），但这一局仍然是死的，因为：
+
+1. 它看不到"失败从 2 个变成 5 个"，只看到"有失败"（→ 回归检测）
+2. 它没有任何办法退回上一个状态（→ `undo_edit`）
+3. 没人告诉它"这一局已经没救了"（→ 熔断）
+
+三个都补了。`pmset -g therm` 无 thermal warning、`ollama ps` 100% GPU / 16384 ctx，
+所以 24.2s/轮**不是**热降频；每轮耗时现在写进 `trace.json` 的 `dt` 和结果行的
+`secs_per_turn`，下一次能直接定位是轮数问题还是单轮变慢。
+
+复盘任何一次失败都用这一段（把 `_r1` 换成本次实际落盘的运行序号）：
 
 ```bash
 python - <<'EOF'
 import json
-d = json.load(open("sandbox/t5_parser_r1/trace.json"))
+d = json.load(open("sandbox/t5_parser_r2/trace.json"))
 for t in d:
     txt = t["text"].replace("\n", " ⏎ ")
     print(f'{t["turn"]:>2} {t["type"][:5]:<6} ' + txt[:400 if "ERROR" in txt else 180])

@@ -19,12 +19,25 @@ ai-coding-lab/
 │   ├── arms.py             # 一条命令跑完一组对照（每臂只差一个变量），跑完直接出归因表
 │   ├── compare_arms.py     # 按臂对比：通过率 + 轮数 + 到过哪些文件 + 干预触发次数
 │   ├── inspect_edits.py    # 纯读归档：看它在某个文件上提交的 old/new 到底写了什么
+│   ├── selftest.py         # 推送前自检（不联网不跑模型）：--help 渲染、闸、摘要、任务清单
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
 │   └── tasks.json          # 4 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
 ├── sandbox/                # 运行时生成：每个任务的隔离副本 + trace.json
 └── results.jsonl           # 运行时生成：每次评测一行
 ```
+
+## 改完代码先跑自检
+
+```bash
+python lab/selftest.py
+```
+
+几秒结束，不联网、不跑模型。它检查的是**跨版本**才暴露的坑：`--help` 里的裸 `%`
+在 3.15 上会在 `add_argument` 就抛异常（3.12 只在 `--help` 时抛），整批臂一秒没跑
+就退出码 1；以及 `__EXEC_TRACE__` 哨兵是否真的从正文删干净。
+
+**任何一条 FAIL 都不要推送。**
 
 ## 安装
 

@@ -1,0 +1,142 @@
+"""推送前的自检：把「我这儿能跑、你那儿炸掉」的坑挡在本地。
+
+为什么有它
+--------
+2026-12-16 那一批：`--help` 里写着「到访率 45% 反而低于 50%」，argparse 把 help
+当 % 格式串。我的机器是 Python 3.12，`--help` 时才炸；用户机器是 **3.15**，
+它在 `add_argument` 那一刻就校验（`_check_help`），于是**两条臂全部退出码 1**，
+35 分钟的批次一秒没跑。整批时间白费，原因只是两个百分号。
+
+本地改完、`--help` 通过、语法 OK —— 三件事都做了，还是炸。因为**版本差异**。
+这类错误的共同点是：**它不体现在 diff 里，只体现在别人的解释器里**。
+所以唯一的防法是每次推送前跑一遍这里，而不是靠我回忆"上次踩过什么"。
+
+跑法
+----
+    python lab/selftest.py
+
+不联网、不调模型、不跑 pytest（几秒内结束）。任何一条 FAIL 都别推送。
+"""
+from __future__ import annotations
+
+import importlib
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+fails: list[str] = []
+
+
+def check(name: str, fn) -> None:
+    try:
+        fn()
+        print(f"  ok   {name}")
+    except Exception as e:                       # noqa: BLE001 — 自检就要抓全部
+        print(f"  FAIL {name}: {type(e).__name__}: {e}")
+        fails.append(name)
+
+
+def _help_renders() -> None:
+    """argparse 的 help 里有裸 % 时，3.12 在 --help 炸、3.15 在 add_argument 炸。
+
+    这里同时覆盖两段：构造 parser（3.15 的校验点）+ 渲染 help（3.12 的校验点）。
+    """
+    import evalrun
+    ap = evalrun.build_parser()
+    text = ap.format_help()
+    assert "--arm" in text
+    # 渲染结果里不该残留 %%（说明转义多了一层）
+    assert "%%" not in text, "help 里残留 %%：转义做了两遍"
+
+
+def _imports() -> None:
+    for m in ("agent", "tools", "repomap", "summarize", "arms",
+              "compare_arms", "inspect_edits", "evalrun", "_tracepytest"):
+        importlib.import_module(m)
+
+
+def _trace_stats() -> None:
+    import evalrun
+    tr = [{"type": "assistant",
+           "text": '<tool>{"name": "edit_file", "args": {"path": "money.py"}}</tool>'},
+          {"type": "tool", "text": "ERROR: 你还没看过 money.py"},
+          {"type": "tool", "text": "❗ 注意：money.py 不在这次失败的执行路径里"}]
+    st = evalrun._trace_stats(tr)
+    assert st["touch"] == {"edit_file:money.py": 1}, st
+    assert st["gate_block"] == 1 and st["offpath_hit"] == 1, st
+
+
+def _skeleton_and_gate() -> None:
+    import shutil
+    from tools import Tools, _skeleton
+    assert _skeleton('a = Decimal("0.01")') == _skeleton("a = Decimal('0.01')")
+    # 只换引号必须被拒；真改动必须放行
+    tmp = Path(tempfile.mkdtemp())
+    src = HERE.parent / "fixtures" / "repo"
+    dst = tmp / "repo"
+    shutil.copytree(src, dst)
+    t = Tools(dst)
+    t.read_file("fmt.py")
+    bad = t.edit_file("fmt.py",
+                      'd = Decimal(str(x)).quantize(Decimal("0.01"))',
+                      "d = Decimal(str(x)).quantize(Decimal('0.01'))")
+    assert bad.startswith("ERROR: 这次改动只动了引号"), bad
+    good = t.edit_file("fmt.py",
+                       'd = Decimal(str(x)).quantize(Decimal("0.01"))',
+                       'd = Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)')
+    assert good.startswith("OK"), good
+    # 真改完之后目标测试必须真的变绿
+    out = t.run_tests("tests/test_report.py")
+    assert "exit=0" in out, out[:300]
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _digest_has_exec_path() -> None:
+    import shutil
+    from tools import Tools
+    tmp = Path(tempfile.mkdtemp())
+    dst = tmp / "repo"
+    shutil.copytree(HERE.parent / "fixtures" / "repo", dst)
+    t = Tools(dst)                     # 默认：exec_trace 开 + 放前面
+    out = t.run_tests("tests/test_report.py")
+    assert "执行路径" in out, out[:400]
+    assert "fmt.py" in t.last_digest, t.last_digest
+    # 默认顺序：执行路径在断言之前
+    assert t.last_digest.index("执行路径") < t.last_digest.index("失败断言"), t.last_digest
+    # 哨兵行必须已经从正文里删干净（否则模型会拿它当文件名去 read_file）
+    assert "__EXEC_TRACE__" not in out, "哨兵没删干净"
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _tasks_spec() -> None:
+    spec = json.loads((HERE / "tasks.json").read_text())
+    ids = [t["id"] for t in spec["tasks"]]
+    assert len(ids) == len(set(ids)), f"任务 id 重复：{ids}"
+    for p in spec["all_tests"]:
+        assert (HERE.parent / "fixtures" / "repo" / p).exists(), f"缺测试文件 {p}"
+
+
+def main() -> int:
+    print(f"Python {sys.version.split()[0]}  {HERE}")
+    for name, fn in (
+        ("模块可导入", _imports),
+        ("--help 可构造可渲染（含裸 % 地狱）", _help_renders),
+        ("轨迹统计口径", _trace_stats),
+        ("语义空改动闸 + 参考解真的能变绿", _skeleton_and_gate),
+        ("失败摘要含执行路径且在前、哨兵已删", _digest_has_exec_path),
+        ("任务清单与测试文件对得上", _tasks_spec),
+    ):
+        check(name, fn)
+    print()
+    if fails:
+        print(f"{len(fails)} 项失败 —— 不要推送")
+        return 1
+    print("全部通过")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -516,6 +516,9 @@ class Tools:
         out_text = r.stdout + r.stderr
         exec_desc = ""
         if self.exec_trace:
+            # out_text 已经被 _exec_paths 摘掉了哨兵行，展示也必须用它：
+            # 之前正文用的是 r.stdout 原文，`__EXEC_TRACE__{"fmt.py": 11}` 一直
+            # 躺在模型眼前（会被当成文件名去 read_file）。selftest 抓到的。
             exec_desc, out_text, self._last_exec = _exec_paths(out_text)
             if r.returncode == 0:
                 # 通过了就没什么要指路的，别往绿局里塞噪声。
@@ -553,7 +556,7 @@ class Tools:
                 f"{_classify_exit(r.returncode, out_text)}"
                 f"{self._trend(path, r.returncode, out_text)}"
                 f"{'' if self.exec_first else exec_desc}"
-                f"{r.stdout.strip()}\n{r.stderr.strip()}")
+                f"{out_text.strip()}")
         return clip(body)
 
     def _trend(self, path: str, code: int, out: str) -> str:

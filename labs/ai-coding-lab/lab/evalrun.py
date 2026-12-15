@@ -98,54 +98,66 @@ def score(root: Path, fail_test: str, other_tests: list[str]) -> tuple[bool, boo
     return rc_fail == 0, rc_reg == 0, (out_fail + out_reg)[-2500:]
 
 
-def main() -> None:
+def _add(ap: "argparse.ArgumentParser", *a, **kw):
+    """add_argument 的包装：把 help 里的裸 % 转义成 %%。
+
+    argparse 把 help 当 % 格式串处理。Python 3.12 在 --help 时才炸，
+    3.15 **在 add_argument 那一刻就校验**（_check_help），所以"建完 parser
+    再统一转义"在 3.15 上是死路——必须先转义再注册。
+    这个坑很蠢但很贵：本地 3.12 跑得好好的，用户机器上整批臂全部退出码 1。
+    """
+    if "help" in kw and isinstance(kw["help"], str):
+        kw["help"] = kw["help"].replace("%", "%%")
+    return ap.add_argument(*a, **kw)
+
+
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--task", action="append", help="只跑指定任务 id，可重复")
-    ap.add_argument("--runs", type=int, default=1, help="每个任务重复次数（用来算 pass@k）")
-    ap.add_argument("--model", default=os.getenv("LLM_MODEL", "qwen2.5-coder:7b-instruct"))
-    ap.add_argument("--base-url", default=os.getenv("LLM_BASE_URL",
+    _add(ap, "--task", action="append", help="只跑指定任务 id，可重复")
+    _add(ap, "--runs", type=int, default=1, help="每个任务重复次数（用来算 pass@k）")
+    _add(ap, "--model", default=os.getenv("LLM_MODEL", "qwen2.5-coder:7b-instruct"))
+    _add(ap, "--base-url", default=os.getenv("LLM_BASE_URL",
                                                     "http://127.0.0.1:11434/v1"))
-    ap.add_argument("--api-key", default=os.getenv("LLM_API_KEY", "ollama"))
-    ap.add_argument("--max-turns", type=int, default=24)
-    ap.add_argument("--verbose", action="store_true")
-    ap.add_argument("--stack", action="store_true",
+    _add(ap, "--api-key", default=os.getenv("LLM_API_KEY", "ollama"))
+    _add(ap, "--max-turns", type=int, default=24)
+    _add(ap, "--verbose", action="store_true")
+    _add(ap, "--stack", action="store_true",
                     help="失败摘要里带 traceback 调用链（错在哪几个文件、第几行、哪个函数）。"
                          "默认关，保证历史基线可比。")
-    ap.add_argument("--offpath", dest="offpath", action="store_true",
+    _add(ap, "--offpath", dest="offpath", action="store_true",
                     help="打开「你改的文件不在失败执行路径里」这句提醒。默认关："
                          "它是负面结论——提醒每局都触发，到访率 45% 反而低于不提醒的 50%。"
                          "「别去哪」进不了 7B 的决策，「该去哪」排在最前面才进得去。")
-    ap.add_argument("--read-gate", dest="read_gate", action="store_true",
+    _add(ap, "--read-gate", dest="read_gate", action="store_true",
                     help="打开「改之前必须先 read_file」这道闸。默认关："
                          "实测与不加闸无差别（到访率 85% vs 80%、轮数 8 vs 8、通过 1 vs 1），"
                          "而它多花一轮。读过之后照样会抄错 old，所以它治的不是那个病。")
-    ap.add_argument("--arm", default="",
+    _add(ap, "--arm", default="",
                     help="这一批的名字（例如 off / first）。结果行和 trace 归档都带它，"
                          "这样一批一个变量，事后还能按名字对比。")
-    ap.add_argument("--no-noop-gate", dest="noop_gate", action="store_false",
+    _add(ap, "--no-noop-gate", dest="noop_gate", action="store_false",
                     help="允许「只改引号/空白」的编辑落地。默认禁止：这类改动语义上等于没改，"
                          "工具却回报 OK，模型据此以为改过了、接着去改同一行第二处。")
-    ap.add_argument("--exec-first", dest="exec_first", action="store_true",
+    _add(ap, "--exec-first", dest="exec_first", action="store_true",
                     help="把执行路径放到失败断言之【前】。摘要就七八行，位置就是权重。")
-    ap.add_argument("--no-exec-trace", dest="exec_trace", action="store_false",
+    _add(ap, "--no-exec-trace", dest="exec_trace", action="store_false",
                     help="关掉失败摘要里的执行路径。默认开：它对 wrong-value 类 bug "
                          "是唯一能指出「错值来自哪个文件」的证据（t6 到访率 50% → 85% 的"
                          "前提），不是消融项。关掉只为复现早期基线。")
-    ap.add_argument("--no-exec-first", dest="exec_first", action="store_false",
+    _add(ap, "--no-exec-first", dest="exec_first", action="store_false",
                     help="把执行路径放回断言之【下】。默认放在上面：同一句话，"
                          "位置从下面挪到上面，t6 到访率 50% → 85%、轮数中位 11 → 8。")
-    ap.add_argument("--repo-map", dest="repo_map", action="store_true",
+    _add(ap, "--repo-map", dest="repo_map", action="store_true",
                     help="把仓库结构（顶层定义 + import 边）注入 system prompt。"
                          "只治'看不见结构'这一类失败，其余全同。")
-    ap.add_argument("--native", action="store_true",
+    _add(ap, "--native", action="store_true",
                     help="用原生 tool calling（OpenAI tools 协议）代替手写文本协议。"
                          "只有一个变量，其余全同。")
-    # argparse 会把 help 文本当 % 格式串处理，任何裸 % （如「50% → 85%」）
-    # 都会在 --help 时抛 ValueError。统一转义一次，别在每条 help 里手写 %%。
-    for a in ap._actions:
-        if a.help:
-            a.help = a.help.replace("%", "%%")
+    return ap
 
+
+def main() -> None:
+    ap = build_parser()
     args = ap.parse_args()
 
     spec = json.loads((HERE / "tasks.json").read_text())

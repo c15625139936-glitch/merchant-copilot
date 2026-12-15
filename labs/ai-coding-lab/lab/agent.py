@@ -394,9 +394,34 @@ class Agent:
 
     def run(self, task):
         manifest = clip(self.tools.list_files(), 1200)
-        sys_msg = SYSTEM.format(root=self.root) + f"\n仓库文件清单：\n{manifest}"
+        # 两条通道各用各的说明：文本协议教它写 <tool>...</tool>，
+        # 原生通道不该出现任何标签语法。这里之前漏了 base，一直在用 SYSTEM，
+        # 等于给原生模式也塞了一套 <tool> 规则——通道没接上，说明也没对上。
+        base = NATIVE_SYSTEM if self.native else SYSTEM
+        sys_msg = base.format(root=self.root) + f"\n仓库文件清单：\n{manifest}"
+        # 开局就把目标测试的失败情况摆到它面前。
+        #
+        # t6_report 五次全废，一轮都没读过 tests/test_report.py——prompt 里写
+        # "金额四舍五入错了"，仓库里正好有个文件叫 money.py、文档字符串就是
+        # "金额四舍五入与账单拆分"，它的先验直接把它拖过去了。不能指望它自己
+        # 想起"先看需求说明书"：真实 harness 都把 failing test 塞进开场白
+        # （SWE-bench 的 problem statement 就带着 failing test），模型只负责
+        # 从"错在哪里"走到"错在哪个文件"。
+        #
+        # 只放断言原文，不放文件名——定位这一步必须留给它自己走，
+        # 否则测的就不是导航能力了。
+        opening = task
+        if self.target_test:
+            self.tools.run_tests(self.target_test)
+            dg = (self.tools.last_digest or "").rstrip()
+            if dg:
+                if dg.startswith("❗失败断言"):
+                    dg = dg.split("\n", 1)[1] if "\n" in dg else dg
+                opening = (f"{task}\n\n"
+                           f"（已替你跑了 {self.target_test}，现在的失败如下：）\n"
+                           f"{clip(dg.strip(), 1200)}")
         messages = [{"role": "system", "content": sys_msg},
-                    {"role": "user", "content": task}]
+                    {"role": "user", "content": opening}]
         self.trace = []
         last_sig = None
         bad_out = ""
@@ -405,6 +430,7 @@ class Agent:
         states = {self._state()}   # 走过的所有工作区状态
         blocks = 0          # 连续多少轮没有产生新状态
         progress = 0        # 最近一次产生新状态的轮次
+        wrong_runs = 0      # 跑错测试文件的次数（替它代跑目标测试，限定次数）
         t0 = time.time()
         pending = 0.0       # 上一轮模型思考耗时，写进这一轮的 trace
 
@@ -519,6 +545,13 @@ class Agent:
                         elif tried.endswith(".py") and tried != self.target_test:
                             obs += (f"\n\n⚠ 你跑的是 {tried}，但本任务的目标测试是 "
                                     f"{self.target_test}。修别的文件不是这个任务要做的事。")
+                            # 光说"你跑错了"它不听：t6 里这条警告出现过，它下一轮
+                            # 直接 undo 走了。把目标测试的真实输出端过去，它才有东西可看。
+                            # 限定两次，免得变成替它无限跑测试。
+                            if wrong_runs < 2:
+                                wrong_runs += 1
+                                obs += ("\n我替你把目标测试跑了一遍，这才是你要弄绿的：\n"
+                                        + clip(self.tools.run_tests(self.target_test), 1200))
                     if name in ("read_file", "search"):
                         reads[sig] = reads.get(sig, 0) + 1
                         if reads[sig] >= 3:

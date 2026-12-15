@@ -5,9 +5,11 @@
 2. 报错必须可执行，不能只说 "failed"。
 3. 所有输出都要截断，绝不允许一次把上下文打爆。
 """
+import difflib
 import re
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 MAX_OUT = 3200          # 单次工具输出上限（字符）
@@ -144,8 +146,26 @@ class Tools:
                     f"先 read_file {path} 看现在真实的内容，再改真正该改的那一行。")
         hits = src.count(old)
         if hits == 0:
-            return ("ERROR: old 没有匹配到。请先 read_file 复制一段【完全一致】的原文，"
-                    "注意缩进、空格、换行。")
+            # 兜底：忽略缩进再找一次。
+            # 模型照着带行号前缀的观测抄原文，抄出双倍缩进是常态
+            # （t5_parser 那次 24 轮全废，就是 old 用了 8 空格、文件里是 4 空格）。
+            # 类 Aider 的「flexible whitespace」：位置唯一就按文件里的缩进套用。
+            fixed, n = self._fuzzy(src, old, new)
+            if n == 1 and fixed is not None:
+                p.write_text(fixed)
+                err = _syntax_error(p)
+                if err:
+                    p.write_text(src)
+                    return (f"ERROR: 忽略缩进能对上，但替换后语法错误，已回滚。\n{err}")
+                return ("OK: 精确匹配没找到，按【忽略缩进】唯一对上，"
+                        "已套用文件里原有的缩进完成替换。"
+                        f"文件现在共 {len(p.read_text().splitlines())} 行。\n"
+                        "（提醒：old 的缩进和文件不一致。复制时别带观测里的行号前缀。）")
+            if n > 1:
+                return (f"ERROR: 忽略缩进后 old 能对上 {n} 处，必须唯一。"
+                        "请多带两三行上下文，让它只出现一次。")
+            return ("ERROR: old 没有匹配到（连忽略缩进都对不上）。\n"
+                    + self._nearby(src, old))
         if hits > 1:
             return (f"ERROR: old 匹配到 {hits} 处，必须唯一。"
                     "请把上下文多带几行，让这段文本在全文件里只出现一次。")
@@ -161,6 +181,46 @@ class Tools:
                     f"请先 read_file {path} 看真实内容，"
                     f"再用【带缩进的整行】做 old 重新替换。")
         return f"OK: 已替换 {path} 中 1 处。文件现在共 {len(p.read_text().splitlines())} 行。"
+
+    def _fuzzy(self, src: str, old: str, new: str):
+        """忽略缩进找唯一位置，按文件里原有的缩进套用。返回 (新全文|None, 命中数)。"""
+        src_lines = src.splitlines()
+        old_lines = old.splitlines()
+        if not src_lines or not old_lines:
+            return None, 0
+        keys = [l.strip() for l in old_lines]
+        if not any(keys):
+            return None, 0
+        hits = [i for i in range(len(src_lines) - len(keys) + 1)
+                if [l.strip() for l in src_lines[i:i + len(keys)]] == keys]
+        if len(hits) != 1:
+            return None, len(hits)
+        i = hits[0]
+        first = src_lines[i]
+        base = first[:len(first) - len(first.lstrip())]
+        body = textwrap.dedent(new).splitlines()
+        repl = [(base + l if l.strip() else "") for l in body]
+        out = src_lines[:i] + repl + src_lines[i + len(keys):]
+        return "\n".join(out) + ("\n" if src.endswith("\n") else ""), 1
+
+    def _nearby(self, src: str, old: str, span: int = 3) -> str:
+        """把「文件里那一段实际长什么样」直接摆到模型面前，别让它再猜一次。"""
+        lines = src.splitlines()
+        key = (old.splitlines() or [""])[0].strip()
+        if not lines or not key:
+            return ""
+        stripped = [l.strip() for l in lines]
+        cand = difflib.get_close_matches(key, stripped, n=1, cutoff=0.45)
+        if not cand:
+            return f"你要改的内容在这个文件里完全不存在。文件共 {len(lines)} 行。"
+        i = stripped.index(cand[0])
+        lo, hi = max(0, i - span), min(len(lines), i + span + 1)
+        body = "\n".join(f"{j + 1:>4}| {lines[j]}" for j in range(lo, hi))
+        indent = len(lines[i]) - len(lines[i].lstrip())
+        return (f"你要改的那一段，文件里实际是这样（第 {i + 1} 行起，"
+                f"缩进是 {indent} 个空格）：\n{body}\n"
+                f"→ 直接复制上面这段，去掉行号前缀（含 `|`）后作为 old；"
+                f"缩进照抄，不要自己多加。")
 
     # --- 工具 3：正则搜索，返回 文件:行号:内容 ---
     def search(self, pattern: str, glob: str = "*.py") -> str:

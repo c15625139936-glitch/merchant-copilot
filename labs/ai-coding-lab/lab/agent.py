@@ -299,12 +299,12 @@ class Agent:
                  max_turns=24, budget=24000, verbose=True, target_test=None,
                  native=False, repo_map=False, stack=False,
                  exec_trace=True, read_gate=False,
-                 offpath=False, exec_first=True):
+                 offpath=False, exec_first=True, noop_gate=True):
         from openai import OpenAI  # 延迟导入，方便离线 mock 测试
         self.root = Path(root).resolve()
         self.tools = Tools(self.root, stack=stack, exec_trace=exec_trace,
                      read_gate=read_gate, offpath=offpath,
-                     exec_first=exec_first)
+                     exec_first=exec_first, noop_gate=noop_gate)
         self.model = model
         self.client = OpenAI(base_url=base_url, api_key=api_key)
         self.max_turns = max_turns

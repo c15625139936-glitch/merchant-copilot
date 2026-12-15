@@ -77,6 +77,23 @@ def _frames(out: str, skip_tests: bool = True) -> list[str]:
     return out_list
 
 
+def _skeleton(x: str) -> str:
+    """去掉空白和引号后的骨架。两段文本骨架相同 = 语义上不可能有区别。
+
+    证据来自 t6 那批 first 臂（9 局到过 fmt.py）：
+      6 局改的是 fmt_pct 里**已经有 rounding=ROUND_HALF_UP** 的那一行，
+      而且 old → new 只是把 `"` 换成 `'`：
+        d.quantize(Decimal("1." + "0" * nd), rounding=ROUND_HALF_UP)
+        d.quantize(Decimal('1.' + '0' * nd), rounding=ROUND_HALF_UP)
+    这种编辑会让工具回报 "OK: 已替换 1 处"，测试当然还是红的，
+    模型据此认为"改了但没用"，接着去改同一行的第二处——一轮轮烧完 7 轮。
+
+    Python 里引号风格与空白的差别不改变行为（除了字符串内容里含引号的极端情况），
+    所以骨架相同就该拒。拒的理由要写清楚：不是格式不对，是**等于没改**。
+    """
+    return "".join(ch for ch in x if not ch.isspace() and ch not in "\"'")
+
+
 def _failure_digest(out: str, stack: bool = False) -> str:
     """把「期望 vs 实际」从 3000 字输出的末尾提到最前面。
 
@@ -179,7 +196,8 @@ def _classify_exit(code: int, out: str) -> str:
 class Tools:
     def __init__(self, root: str | Path, stack: bool = False,
                  exec_trace: bool = True, read_gate: bool = False,
-                 offpath: bool = False, exec_first: bool = True):
+                 offpath: bool = False, exec_first: bool = True,
+                 noop_gate: bool = True):
         self.root = Path(root).resolve()
         # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
         # --stack 打开时多给几行 traceback 帧。
@@ -197,6 +215,8 @@ class Tools:
         # 执行路径放在断言之前还是之后。摘要一共就七八行，位置就是权重：
         # 排在断言下面的那一行会被模型当成脚注，排在前面才可能进开场白。
         self.exec_first = exec_first
+        # 拒绝"只改引号/空白"的编辑：语义等于没改，测试必然还是红。
+        self.noop_gate = noop_gate
         self._seen: set[str] = set()
         self._fail_streak: dict[str, tuple[tuple[str, ...], int]] = {}
         self._failing: dict[str, tuple[str, ...]] = {}
@@ -287,6 +307,15 @@ class Tools:
             return ("ERROR: old 和 new 完全一样，这是空操作——文件不会有任何变化，"
                     "测试结果也不会变。别在原地改一个看起来变了的东西："
                     f"先 read_file {path} 看现在真实的内容，再改真正该改的那一行。")
+        if self.noop_gate and old != new and _skeleton(old) == _skeleton(new):
+            return ("ERROR: 这次改动只动了引号或空白，**行为不会有任何变化**，"
+                    "所以测试一定还是红——我没让它落地。\n"
+                    "  你替换的是这一行：\n"
+                    f"    {old.strip()[:140]}\n"
+                    "  它现在的写法是对的（或者至少不是这次失败的原因）。\n"
+                    "  → 先看摘要里那条断言的【期望值】和【实际值】差在哪，"
+                    "再去文件里找**产生那个实际值**的那一行。"
+                    "同一段代码换个引号不算修好。\n")
         hits = src.count(old)
         if hits == 0:
             # 兜底：忽略缩进再找一次。

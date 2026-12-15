@@ -74,6 +74,8 @@ def main():
             cfg.append("+offpath")
         if r.get("exec_first"):
             cfg.append("+first")
+        if r.get("noop_gate"):
+            cfg.append("+noop")
         if r.get("arm"):
             cfg.append(f'@{r["arm"]}')
         key = (r.get("task"), " ".join(cfg) or "text")

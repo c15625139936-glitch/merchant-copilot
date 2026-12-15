@@ -27,6 +27,10 @@ PRESETS: dict[str, tuple[list[str], str]] = {
         [],
         "默认即最优组合：执行路径 + 放在断言之【前】（t6 到访 85%、轮数中位 8）",
     ),
+    "nonoop": (
+        ["--no-noop-gate"],
+        "−noop（比 best 少：允许只改引号的编辑落地）——它等价于上一批的 first 臂",
+    ),
     "nofirst": (
         ["--no-exec-first"],
         "−first（比 best 少：执行路径退回断言下面）——测「位置」值多少",

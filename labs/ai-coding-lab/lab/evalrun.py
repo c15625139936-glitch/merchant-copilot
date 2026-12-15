@@ -122,6 +122,9 @@ def main() -> None:
     ap.add_argument("--arm", default="",
                     help="这一批的名字（例如 off / first）。结果行和 trace 归档都带它，"
                          "这样一批一个变量，事后还能按名字对比。")
+    ap.add_argument("--no-noop-gate", dest="noop_gate", action="store_false",
+                    help="允许「只改引号/空白」的编辑落地。默认禁止：这类改动语义上等于没改，"
+                         "工具却回报 OK，模型据此以为改过了、接着去改同一行第二处。")
     ap.add_argument("--exec-first", dest="exec_first", action="store_true",
                     help="把执行路径放到失败断言之【前】。摘要就七八行，位置就是权重。")
     ap.add_argument("--no-exec-trace", dest="exec_trace", action="store_false",
@@ -183,7 +186,8 @@ def main() -> None:
                        exec_trace=getattr(args, "exec_trace", False),
                        read_gate=getattr(args, "read_gate", True),
                        offpath=getattr(args, "offpath", True),
-                       exec_first=getattr(args, "exec_first", False))
+                       exec_first=getattr(args, "exec_first", False),
+                       noop_gate=getattr(args, "noop_gate", True))
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -205,6 +209,7 @@ def main() -> None:
                 "read_gate": bool(getattr(args, "read_gate", True)),
                 "offpath": bool(getattr(args, "offpath", True)),
                 "exec_first": bool(getattr(args, "exec_first", False)),
+                "noop_gate": bool(getattr(args, "noop_gate", True)),
                 "arm": getattr(args, "arm", ""),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],

@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842" width="595" height="842">
+  <!-- 掌柜台 · 诊断报告封面（A4 竖版，浅底，可直接打印）
+       viewBox 单位为 pt（595×842 = A4）。打印时按 A4 实际尺寸输出。 -->
+  <rect width="595" height="842" fill="#F3EFE6"/>
+
+  <!-- 上段：品牌符号 + 英文副标 -->
+  <g fill="none" stroke="#1F4A3D" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="120" y="92" width="132" height="132" rx="7"/>
+    <path d="M143 200 L167 174 L188 182 L228 134"/>
+  </g>
+  <circle cx="240" cy="120" r="10" fill="#B8432F"/>
+  <text x="122" y="272" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="12" letter-spacing="5" fill="#1F4A3D" opacity="0.6">MERCHANT DESK</text>
+
+  <line x1="120" y1="308" x2="475" y2="308" stroke="#1F4A3D" stroke-width="1" opacity="0.35"/>
+
+  <!-- 中段：三条信息 -->
+  <g font-family="'Source Han Sans SC','PingFang SC','Helvetica Neue',sans-serif">
+    <text x="120" y="366" font-size="12" letter-spacing="2" fill="#1F4A3D" opacity="0.5">商　家</text>
+    <text x="120" y="398" font-size="26" fill="#1F4A3D">博远家居旗舰店</text>
+
+    <text x="120" y="456" font-size="12" letter-spacing="2" fill="#1F4A3D" opacity="0.5">诊断周期</text>
+    <text x="120" y="488" font-size="26" fill="#1F4A3D">2026-12-01 至 12-14</text>
+
+    <text x="120" y="546" font-size="12" letter-spacing="2" fill="#1F4A3D" opacity="0.5">综合评价</text>
+    <text x="120" y="578" font-size="21" fill="#1F4A3D">低于同类目均值 6 分</text>
+  </g>
+
+  <!-- 下段：综合得分 + 14 天折线 -->
+  <rect x="120" y="622" width="128" height="112" fill="none" stroke="#B8432F" stroke-width="2"/>
+  <text x="184" y="700" text-anchor="middle"
+        font-family="'Source Han Serif SC','Songti SC',serif" font-size="58" fill="#1F4A3D">78</text>
+  <text x="184" y="760" text-anchor="middle"
+        font-family="'Source Han Sans SC','PingFang SC',sans-serif" font-size="12"
+        letter-spacing="2" fill="#1F4A3D" opacity="0.55">综合得分</text>
+
+  <g fill="none" stroke="#1F4A3D" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M290 700 L330 664 L362 674 L408 636"/>
+  </g>
+  <circle cx="416" cy="630" r="5" fill="#B8432F"/>
+  <g font-family="'Source Han Sans SC','PingFang SC',sans-serif">
+    <text x="290" y="742" font-size="12" fill="#1F4A3D" opacity="0.6">近 14 天 GMV</text>
+    <text x="290" y="768" font-size="18" fill="#1F4A3D">−22.97%</text>
+  </g>
+
+  <!-- 盖章位：真的留空，不画假章 -->
+  <rect x="452" y="700" width="68" height="68" fill="none" stroke="#B8432F"
+        stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="486" y="788" text-anchor="middle"
+        font-family="'Source Han Sans SC','PingFang SC',sans-serif" font-size="10"
+        letter-spacing="1" fill="#B8432F" opacity="0.7">盖章</text>
+
+  <!-- 页脚 -->
+  <line x1="120" y1="802" x2="475" y2="802" stroke="#1F4A3D" stroke-width="1" opacity="0.25"/>
+  <text x="120" y="822" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="9.5" fill="#1F4A3D" opacity="0.5">
+    数据口径：20 篇黄金集评测 + 人工盲标复核（Cohen's kappa 0.83）｜ 本报告不构成经营承诺
+  </text>
+</svg>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 180" width="640" height="180">
+  <!-- 掌柜台 · 横排主标（图形左、文字右）
+       用途：网站导航、PPT 页眉、邮件签名、GitHub README 顶部。 -->
+  <g fill="none" stroke="#1F4A3D" stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="26" y="30" width="120" height="120" rx="7"/>
+    <path d="M44 128 L65 106 L82 112 L112 82"/>
+  </g>
+  <circle cx="118" cy="76" r="9" fill="#B8432F"/>
+  <text x="182" y="106" font-family="'Source Han Serif SC','Songti SC','STSong',serif"
+        font-size="58" letter-spacing="7" fill="#1F4A3D">掌柜台</text>
+  <text x="184" y="140" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="14" letter-spacing="5" fill="#1F4A3D" opacity="0.62">MERCHANT DESK</text>
+</svg>

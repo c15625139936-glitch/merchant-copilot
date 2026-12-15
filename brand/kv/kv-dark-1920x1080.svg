@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 1080" width="1920" height="1080">
+  <!-- 掌柜台 · 主视觉 KV（16:9，深底）
+       零积分路线：KV 本质是精确排版，用矢量手写比文生图更准、可改字、可交付。
+       全部色值锁定：墨绿 #1F4A3D / 米白 #F3EFE6 / 亮朱红 #E8755F -->
+  <rect width="1920" height="1080" fill="#1F4A3D"/>
+
+  <!-- 左上：品牌符号 -->
+  <g fill="none" stroke="#F3EFE6" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="120" y="150" width="150" height="150" rx="8"/>
+    <path d="M146 268 L172 240 L194 248 L238 196"/>
+  </g>
+  <circle cx="252" cy="182" r="11" fill="#E8755F"/>
+
+  <!-- 左侧标题区（安全区：x 120–860） -->
+  <text x="120" y="470" font-family="'Source Han Serif SC','Songti SC','STSong',serif"
+        font-size="104" letter-spacing="14" fill="#F3EFE6">掌柜台</text>
+  <text x="122" y="516" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="17" letter-spacing="8" fill="#F3EFE6" opacity="0.55">MERCHANT DESK</text>
+  <line x1="122" y1="566" x2="300" y2="566" stroke="#E8755F" stroke-width="3"/>
+
+  <text font-family="'Source Han Serif SC','Songti SC','STSong',serif"
+        font-size="38" fill="#F3EFE6" opacity="0.92">
+    <tspan x="122" y="654">把每周的经营判断，</tspan>
+    <tspan x="122" y="712">做成一张能照着做的单子。</tspan>
+  </text>
+
+  <!-- 右侧：抽象经营看板（不含任何真实数字，数字位留空框） -->
+  <g stroke="#F3EFE6" fill="none" opacity="0.9">
+    <path d="M1010 760 L1140 640 L1236 678 L1470 440" stroke-width="5"
+          stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <circle cx="1490" cy="420" r="17" fill="#E8755F"/>
+
+  <!-- 三条刻度条：代表维度评分，长度差异表达强弱 -->
+  <g stroke="#F3EFE6" stroke-linecap="round" opacity="0.35">
+    <line x1="1010" y1="836" x2="1470" y2="836" stroke-width="3"/>
+    <line x1="1010" y1="874" x2="1372" y2="874" stroke-width="3"/>
+    <line x1="1010" y1="912" x2="1246" y2="912" stroke-width="3"/>
+  </g>
+
+  <!-- 三个空数字框：内容后期由页面渲染填，KV 本身不写数 -->
+  <g fill="none" stroke="#F3EFE6" opacity="0.45" stroke-width="2">
+    <rect x="1540" y="792" width="200" height="104"/>
+    <rect x="1540" y="638" width="200" height="104"/>
+    <rect x="1540" y="484" width="200" height="104"/>
+  </g>
+
+  <!-- 底部细横线 -->
+  <line x1="120" y1="1000" x2="1800" y2="1000" stroke="#F3EFE6" stroke-width="1" opacity="0.22"/>
+  <text x="120" y="1036" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="15" letter-spacing="3" fill="#F3EFE6" opacity="0.4">产业带商家的经营驾驶台 · 2026</text>
+</svg>

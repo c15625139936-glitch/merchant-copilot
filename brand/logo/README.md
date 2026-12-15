@@ -7,6 +7,7 @@ Miora 出的是位图（1024×1024 PNG），能看不能用：印刷要矢量、
 | `zhanguitai-light.svg` | 印刷、名片、报告封面、浅色 PPT | 透明底，墨绿图形 + 朱红点 |
 | `zhanguitai-dark.svg` | 深底物料、封面、深色 PPT | **以此版为准**；红点改用 `#E8755F` |
 | `zhanguitai-icon.svg` | 应用图标、favicon、社交头像 | 去掉印章与文字，只留折线与放大端点 |
+| `zhanguitai-horizontal.svg` | 网站导航、PPT 页眉、邮件签名、README 顶部 | 图形左、文字右，横向 640×180 |
 
 ## 为什么深底版的红点要换色
 

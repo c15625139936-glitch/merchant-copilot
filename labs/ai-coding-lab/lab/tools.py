@@ -179,7 +179,7 @@ def _classify_exit(code: int, out: str) -> str:
 class Tools:
     def __init__(self, root: str | Path, stack: bool = False,
                  exec_trace: bool = False, read_gate: bool = True,
-                 offpath: bool = True):
+                 offpath: bool = True, exec_first: bool = False):
         self.root = Path(root).resolve()
         # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
         # --stack 打开时多给几行 traceback 帧。
@@ -194,6 +194,9 @@ class Tools:
         self._last_exec: set[str] = set()
         self._offpath_warned: set[str] = set()
         self.offpath = offpath
+        # 执行路径放在断言之前还是之后。摘要一共就七八行，位置就是权重：
+        # 排在断言下面的那一行会被模型当成脚注，排在前面才可能进开场白。
+        self.exec_first = exec_first
         self._seen: set[str] = set()
         self._fail_streak: dict[str, tuple[tuple[str, ...], int]] = {}
         self._failing: dict[str, tuple[str, ...]] = {}
@@ -490,8 +493,11 @@ class Tools:
                 exec_desc = ""
         # 记住最近一次失败的断言：拦截打转时要把这几行直接贴给模型。
         # 只说「你绕圈了，去看断言」，等于让它自己去挖——它挖过，没挖出来。
-        self.last_digest = ("" if r.returncode == 0
-                            else _failure_digest(out_text, self.stack) + exec_desc)
+        dig = "" if r.returncode == 0 else _failure_digest(out_text, self.stack)
+        if dig and self.exec_first:
+            self.last_digest = exec_desc + dig
+        else:
+            self.last_digest = dig + exec_desc
         names = () if r.returncode == 0 else _failing_names(out_text)
         prev = self._failing.get(path)          # None = 这组测试还没跑过，无从比较
         regressed = tuple(n for n in names if prev is not None and n not in prev)
@@ -513,10 +519,12 @@ class Tools:
         shown = [c.replace(str(Path(__file__).with_name("_tracepytest.py")),
                            "_tracepytest.py") for c in shown]
         body = (f"$ {' '.join(shown)}\nexit={r.returncode}\n"
+                f"{exec_desc if self.exec_first else ''}"
                 f"{regress}"
                 f"{_classify_exit(r.returncode, out_text)}"
                 f"{self._trend(path, r.returncode, out_text)}"
-                f"{exec_desc}{r.stdout.strip()}\n{r.stderr.strip()}")
+                f"{'' if self.exec_first else exec_desc}"
+                f"{r.stdout.strip()}\n{r.stderr.strip()}")
         return clip(body)
 
     def _trend(self, path: str, code: int, out: str) -> str:

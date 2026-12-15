@@ -17,6 +17,34 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE.parent / "fixtures" / "repo"
 RESULTS = HERE.parent / "results.jsonl"
+# 每批 trace 单独归档：sandbox/<task>_r<n> 会被下一批原地覆盖，
+# 这已经让我两次拿不到"上一批到底碰了哪些文件"。归档后永不丢。
+ARCHIVE = HERE.parent / "traces"
+
+
+def _trace_stats(trace: list[dict]) -> dict:
+    """从轨迹里直接算三个诊断量，不用事后拿脚本去 grep 转义引号。
+
+    历史上这件事我干错过：在 trace.json 原文上找 `"path":`，
+    而 tool 调用是字符串里嵌的 JSON、引号全被转义，正则永远 0 条 ——
+    于是我拿 10 个空字典当成了"它没碰过任何文件"的证据。算在这里，
+    数据就长在结果行里，不再依赖一次性脚本。
+    """
+    import collections
+    import re
+    touch = collections.Counter()
+    gate, offp = 0, 0
+    for t in trace:
+        txt = t.get("text", "")
+        if t.get("type") == "assistant":
+            nm = re.search(r'"name":\s*"(\w+)"', txt)
+            pm = re.search(r'"path":\s*"([^"]+)"', txt)
+            if nm and pm:
+                touch[f"{nm.group(1)}:{pm.group(1)}"] += 1
+        else:
+            gate += txt.count("你还没看过")
+            offp += txt.count("不在这次失败的执行路径里")
+    return {"touch": dict(touch), "gate_block": gate, "offpath_hit": offp}
 
 
 def run_pytest(root: Path, targets: list[str]) -> tuple[int, str]:
@@ -89,6 +117,11 @@ def main() -> None:
     ap.add_argument("--no-read-gate", dest="read_gate", action="store_false",
                     help="关掉「改之前必须先 read_file」这道闸。只为复现历史基线，"
                          "平时不要关：不看就改的代价是十几轮编造 old。")
+    ap.add_argument("--arm", default="",
+                    help="这一批的名字（例如 off / first）。结果行和 trace 归档都带它，"
+                         "这样一批一个变量，事后还能按名字对比。")
+    ap.add_argument("--exec-first", dest="exec_first", action="store_true",
+                    help="把执行路径放到失败断言之【前】。摘要就七八行，位置就是权重。")
     ap.add_argument("--exec-trace", dest="exec_trace", action="store_true",
                     help="失败摘要里带执行路径（这次运行真正跑过哪些文件、进了几次）。"
                          "给 wrong-value 类 bug 用，这类 bug 没有可用的 traceback 帧。")
@@ -137,7 +170,8 @@ def main() -> None:
                        stack=getattr(args, "stack", False),
                        exec_trace=getattr(args, "exec_trace", False),
                        read_gate=getattr(args, "read_gate", True),
-                       offpath=getattr(args, "offpath", True))
+                       offpath=getattr(args, "offpath", True),
+                       exec_first=getattr(args, "exec_first", False))
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -158,6 +192,8 @@ def main() -> None:
                 "exec_trace": bool(getattr(args, "exec_trace", False)),
                 "read_gate": bool(getattr(args, "read_gate", True)),
                 "offpath": bool(getattr(args, "offpath", True)),
+                "exec_first": bool(getattr(args, "exec_first", False)),
+                "arm": getattr(args, "arm", ""),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],
                 "secs": round(time.time() - t0, 1),
@@ -166,6 +202,12 @@ def main() -> None:
                 "detail": "" if passed else detail,
             }
             (work / "trace.json").write_text(
+                json.dumps(ag.trace, ensure_ascii=False, indent=1))
+            st = _trace_stats(ag.trace)
+            row.update(st)
+            ARCHIVE.mkdir(parents=True, exist_ok=True)
+            arm = getattr(args, "arm", "") or "default"
+            (ARCHIVE / f"{task['id']}__{arm}__r{i}.json").write_text(
                 json.dumps(ag.trace, ensure_ascii=False, indent=1))
             RESULTS.parent.mkdir(parents=True, exist_ok=True)
             with RESULTS.open("a") as f:

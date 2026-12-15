@@ -16,6 +16,8 @@ ai-coding-lab/
 │   ├── summarize.py        # 汇总 results.jsonl：通过率 + Wilson 区间 + 轮数分布
 │   ├── repomap.py          # 消融：ast 抽结构地图注入 system（实测无效，见 RESULTS 十一）
 │   ├── _tracepytest.py     # 消融：跑 pytest 并记下"这次真正跑过哪些文件"（sys.settrace）
+│   ├── arms.py             # 一条命令跑完一组对照（每臂只差一个变量），跑完直接出归因表
+│   ├── compare_arms.py     # 按臂对比：通过率 + 轮数 + 到过哪些文件 + 干预触发次数
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
 │   └── tasks.json          # 4 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
@@ -151,6 +153,25 @@ python lab/summarize.py
 
 判据都在跑之前写死在 `RESULTS.md` 里。**同一批次只许开一个开关**，
 否则测出来的是几个变量的和，谁也不知道是哪一条起了作用。
+
+### 一次跑完一组对照（别一个变量跑一轮）
+
+```bash
+python lab/arms.py --task t6_report --runs 10 --arms exec,off,first
+```
+
+`arms.py` 的 PRESETS 里，**相邻两条臂只差一个变量**，跑完自动打印归因表。
+`traces/` 会把每批 trace 按「任务__臂名__轮次」归档——`sandbox/<task>_r<n>`
+不归档，会被下一批原地覆盖（我因此丢过两批数据）。
+
+选快的：单臂 10 次约 17 分钟，三臂约 50 分钟，插上电源走开即可。
+
+### 归因表怎么读（顺序不能反）
+
+1. **闸拦 / 提醒 = 0** → 这条干预没被触发过，它不可能有效果，先修触发条件。
+2. **轮数中位没变** → 信号没进入决策。**这一列比通过率更早给答案**
+   （repo map 就是这样判死的：0/10、轮数中位 7 vs 8）。
+3. 通过率差异要压在 95% 区间上看，n=10 时 10% 和 20% 是同义词。
 
 ## 护栏（二十一道闸，每一道都由一次真实翻车换来的）
 

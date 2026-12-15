@@ -72,6 +72,10 @@ def main():
             cfg.append("+gate")
         if r.get("offpath"):
             cfg.append("+offpath")
+        if r.get("exec_first"):
+            cfg.append("+first")
+        if r.get("arm"):
+            cfg.append(f'@{r["arm"]}')
         key = (r.get("task"), " ".join(cfg) or "text")
         groups[key].append(r)
 

@@ -6,6 +6,7 @@
 3. 所有输出都要截断，绝不允许一次把上下文打爆。
 """
 import difflib
+import json
 import re
 import subprocess
 import sys
@@ -44,7 +45,39 @@ def _syntax_error(p: Path, hint: str = "") -> str:
                 f"  → {hint or '最常见原因：old 只匹配到行内片段，而 new 是整行以上的代码，导致新行没有缩进。'}")
 
 
-def _failure_digest(out: str) -> str:
+FRAME_RE = re.compile(r"^([\w./\\-]+\.py):(\d+): in (\w+)", re.M)
+
+
+def _frames(out: str, skip_tests: bool = True) -> list[str]:
+    """抽 traceback 的调用链：错误是从哪个文件的第几行、哪个函数里出来的。
+
+    **这是上一轮我犯的错。** `_failure_digest` 为了输出干净，把调用栈整段滤掉了，
+    只留下 `assert '甲 ¥0.13' in '...甲 ¥0.12...'`。于是模型只知道"数字错了"，
+    不知道"错在哪个文件"——而调用栈本来就写着 `report.py:5 in summarize` →
+    `fmt.py:8 in fmt_money`。
+
+    repo map 十次没改变行为（0/10 → 0/10，轮数中位数一样），因为它要求模型
+    自己去做图推理（`report.py ← fmt`）。7B 不做图推理，它做的是字面匹配，
+    而 `money.py` 的文档字符串恰好写着"金额四舍五入"——地图里 `money.py:
+    round_cents(amount)` 那一行甚至替它确认了这个错误答案。
+
+    调用栈不是图，是**一条已经走通的路**：它只需要照着最后一层去改。
+    这是调试器给每个程序员的东西，藏起来不叫难，叫缺德。
+    """
+    seen, out_list = set(), []
+    for m in FRAME_RE.finditer(out):
+        path, line, fn = m.group(1), m.group(2), m.group(3)
+        if skip_tests and ("tests/" in path or path.startswith("tests")):
+            continue
+        key = (path, fn)
+        if key in seen:
+            continue
+        seen.add(key)
+        out_list.append(f"{path}:{line} in {fn}")
+    return out_list
+
+
+def _failure_digest(out: str, stack: bool = False) -> str:
     """把「期望 vs 实际」从 3000 字输出的末尾提到最前面。
 
     pytest 把 `E   assert 0.12 == 0.13` 埋在 traceback 底部，模型看到的是
@@ -68,11 +101,45 @@ def _failure_digest(out: str) -> str:
     if not errs and not fails:
         return ""
     head = "❗失败断言（模型只需要看这几行，别猜）：\n"
+    if stack:
+        fr = _frames(out)
+        if fr:
+            head += "  调用链（错误就是从这里一层层出来的，最里面那层通常是元凶）：\n"
+            for f in fr[:4]:
+                head += f"    {f}\n"
     for i, e in enumerate(errs[:4], 1):
         head += f"  {i}) {e[:200]}\n"
     if fails:
         head += "  失败用例：" + ", ".join(fails[:6]) + "\n"
     return head
+
+
+EXEC_SENTINEL = "__EXEC_TRACE__"
+
+
+def _exec_paths(out: str) -> tuple[str, str]:
+    """从 _tracepytest 的输出里摘出执行路径，并把哨兵行从正文里删掉。
+
+    返回 (执行路径摘要, 清理后的输出)。哨兵必须删干净：模型会把
+    `__EXEC_TRACE__{"fmt.py": 11}` 当成仓库里的某个文件去 read_file。
+    """
+    kept, hits = [], {}
+    for line in out.splitlines():
+        if line.startswith(EXEC_SENTINEL):
+            try:
+                hits = json.loads(line[len(EXEC_SENTINEL):])
+            except json.JSONDecodeError:
+                hits = {}
+            continue
+        kept.append(line)
+    clean = "\n".join(kept)
+    if not hits:
+        return "", clean
+    # 按进入次数降序：跑得最多的文件最可能是元凶（测试文件已被 _tracepytest 排除）
+    items = sorted(hits.items(), key=lambda kv: (-kv[1], kv[0]))[:6]
+    desc = "、".join(f"{p}×{n}" for p, n in items)
+    return (f"  执行路径（这次运行真正跑过的文件，数字是进入次数；"
+            f"断言里的错值就是它们算出来的）：\n    {desc}\n"), clean
 
 
 def _failing_names(out: str) -> tuple[str, ...]:
@@ -110,8 +177,15 @@ def _classify_exit(code: int, out: str) -> str:
 
 
 class Tools:
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, stack: bool = False,
+                 exec_trace: bool = False):
         self.root = Path(root).resolve()
+        # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
+        # --stack 打开时多给几行 traceback 帧。
+        self.stack = stack
+        # 失败摘要里要不要带"这次运行真正跑过哪些文件"。给 wrong-value 类 bug 用：
+        # 这类 bug 没有可用的 traceback 帧，只有执行路径。
+        self.exec_trace = exec_trace
         self._fail_streak: dict[str, tuple[tuple[str, ...], int]] = {}
         self._failing: dict[str, tuple[str, ...]] = {}
         self._hist: list[dict] = []   # 每次成功改动的快照，供 undo_edit 回滚
@@ -332,17 +406,25 @@ class Tools:
 
     # --- 工具 4：只允许跑 pytest（权限最小化） ---
     def run_tests(self, path: str = "tests") -> str:
-        cmd = [sys.executable, "-m", "pytest", "-q", "--no-header",
-               "-p", "no:cacheprovider", path]
+        if self.exec_trace:
+            cmd = [sys.executable, str(Path(__file__).with_name("_tracepytest.py")),
+                   "-q", "--no-header", "-p", "no:cacheprovider", path]
+        else:
+            cmd = [sys.executable, "-m", "pytest", "-q", "--no-header",
+                   "-p", "no:cacheprovider", path]
         try:
             r = subprocess.run(cmd, cwd=self.root, capture_output=True,
                                text=True, timeout=180)
         except subprocess.TimeoutExpired:
             return "ERROR: pytest 超时（180s）"
         out_text = r.stdout + r.stderr
+        exec_desc = ""
+        if self.exec_trace:
+            exec_desc, out_text = _exec_paths(out_text)
         # 记住最近一次失败的断言：拦截打转时要把这几行直接贴给模型。
         # 只说「你绕圈了，去看断言」，等于让它自己去挖——它挖过，没挖出来。
-        self.last_digest = "" if r.returncode == 0 else _failure_digest(out_text)
+        self.last_digest = ("" if r.returncode == 0
+                            else _failure_digest(out_text, self.stack) + exec_desc)
         names = () if r.returncode == 0 else _failing_names(out_text)
         prev = self._failing.get(path)          # None = 这组测试还没跑过，无从比较
         regressed = tuple(n for n in names if prev is not None and n not in prev)
@@ -358,11 +440,16 @@ class Tools:
                        f"现在挂了——这不是「还没修完」，是你最近一次改动引入的回归。\n"
                        f"   → 调 undo_edit（不传 path 就撤回最近一次改动）"
                        f"回到上一个状态，再换思路重做，别在这个改坏的地基上继续加。\n")
-        body = (f"$ {' '.join(cmd)}\nexit={r.returncode}\n"
+        # 展示用的命令行里不写绝对路径：模型见过 `$ <全路径>/_tracepytest.py`
+        # 之后会拿这个路径去 read_file，白烧一轮（而且在它机器上和沙箱不一样）。
+        shown = ["_tracepytest.py" if c.endswith("_tracepytest.py") else c for c in cmd]
+        shown = [c.replace(str(Path(__file__).with_name("_tracepytest.py")),
+                           "_tracepytest.py") for c in shown]
+        body = (f"$ {' '.join(shown)}\nexit={r.returncode}\n"
                 f"{regress}"
                 f"{_classify_exit(r.returncode, out_text)}"
                 f"{self._trend(path, r.returncode, out_text)}"
-                f"{r.stdout.strip()}\n{r.stderr.strip()}")
+                f"{exec_desc}{r.stdout.strip()}\n{r.stderr.strip()}")
         return clip(body)
 
     def _trend(self, path: str, code: int, out: str) -> str:

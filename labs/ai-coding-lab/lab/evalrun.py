@@ -80,6 +80,12 @@ def main() -> None:
     ap.add_argument("--api-key", default=os.getenv("LLM_API_KEY", "ollama"))
     ap.add_argument("--max-turns", type=int, default=24)
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--stack", action="store_true",
+                    help="失败摘要里带 traceback 调用链（错在哪几个文件、第几行、哪个函数）。"
+                         "默认关，保证历史基线可比。")
+    ap.add_argument("--exec-trace", dest="exec_trace", action="store_true",
+                    help="失败摘要里带执行路径（这次运行真正跑过哪些文件、进了几次）。"
+                         "给 wrong-value 类 bug 用，这类 bug 没有可用的 traceback 帧。")
     ap.add_argument("--repo-map", dest="repo_map", action="store_true",
                     help="把仓库结构（顶层定义 + import 边）注入 system prompt。"
                          "只治'看不见结构'这一类失败，其余全同。")
@@ -121,7 +127,9 @@ def main() -> None:
                        api_key=args.api_key, max_turns=args.max_turns,
                        verbose=args.verbose, target_test=task["test"],
                        native=getattr(args, "native", False),
-                       repo_map=getattr(args, "repo_map", False))
+                       repo_map=getattr(args, "repo_map", False),
+                       stack=getattr(args, "stack", False),
+                       exec_trace=getattr(args, "exec_trace", False))
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -138,6 +146,8 @@ def main() -> None:
                 "probe": bool(task.get("probe")), "power": power,
                 "native": bool(getattr(args, "native", False)),
                 "repo_map": bool(getattr(args, "repo_map", False)),
+                "stack": bool(getattr(args, "stack", False)),
+                "exec_trace": bool(getattr(args, "exec_trace", False)),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],
                 "secs": round(time.time() - t0, 1),

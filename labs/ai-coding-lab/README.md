@@ -14,8 +14,10 @@ ai-coding-lab/
 │   ├── check_llm.py        # 模型体检：端点 / 模型 / 协议 / 上下文
 │   ├── probe_tools.py      # 体检：模型支不支持原生 tool calling（跑 --native 前先问一句）
 │   ├── summarize.py        # 汇总 results.jsonl：通过率 + Wilson 区间 + 轮数分布
+│   ├── repomap.py          # 消融：ast 抽结构地图注入 system（实测无效，见 RESULTS 十一）
+│   ├── _tracepytest.py     # 消融：跑 pytest 并记下"这次真正跑过哪些文件"（sys.settrace）
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
-│   └── tasks.json          # 3 个工程基准 + 3 个能力探针，每个只对应一个 bug
+│   └── tasks.json          # 4 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
 ├── sandbox/                # 运行时生成：每个任务的隔离副本 + trace.json
 └── results.jsonl           # 运行时生成：每次评测一行
@@ -134,6 +136,19 @@ python lab/summarize.py
 
 前面十几轮我一直在报 `2/3`、`4/5`、`9/15`——这些数字本身是对的，但**不配区间
 就下不了结论**。这张表就是把"我调了什么"变成"我测出了什么"的那一步。
+
+## 消融开关（一次只开一个）
+
+| 开关 | 给模型多看到什么 | 实测结论 |
+|---|---|---|
+| （默认）| 失败断言 + 失败用例名 | 基线 |
+| `--repo-map` | 仓库结构地图（谁 import 谁、每个文件有哪些函数） | **无效**：t6 0/10 → 0/10，轮数中位 8 → 7，工程基准无退化 |
+| `--stack` | traceback 调用栈帧 | **wrong-value 类 bug 没有栈**：异常在测试 assert 上产生，`fmt.py` 从未成为一帧。只对抛异常的任务有用 |
+| `--exec-trace` | 这次运行**真正跑过的文件**及进入次数 | 见 RESULTS 第十三轮 |
+| `--native` | 原生 tool calling（OpenAI tools 协议） | **证伪**：模型不肯输出 `<tool_call>` 包裹标签，拿不到 `tool_calls` |
+
+判据都在跑之前写死在 `RESULTS.md` 里。**同一批次只许开一个开关**，
+否则测出来的是几个变量的和，谁也不知道是哪一条起了作用。
 
 ## 护栏（二十道闸，每一道都由一次真实翻车换来的）
 

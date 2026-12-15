@@ -64,6 +64,10 @@ def main():
             cfg.append("native")
         if r.get("repo_map"):
             cfg.append("+map")
+        if r.get("stack"):
+            cfg.append("+stack")
+        if r.get("exec_trace"):
+            cfg.append("+exec")
         key = (r.get("task"), " ".join(cfg) or "text")
         groups[key].append(r)
 

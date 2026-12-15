@@ -99,6 +99,7 @@ def main() -> None:
             dts = [t.get("dt", 0) for t in ag.trace if t.get("dt")]
             row = {
                 "task": task["id"], "run": i, "passed": passed,
+                "probe": bool(task.get("probe")),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],
                 "secs": round(time.time() - t0, 1),
@@ -114,19 +115,35 @@ def main() -> None:
             rows.append(row)
             flag = "PASS" if passed else "FAIL"
             sp = f"{row['secs_per_turn']}s/轮" if row["secs_per_turn"] else ""
-            print(f"[{flag}] {task['id']}#{i}  turns={row['turns']}  {row['secs']}s  "
+            tag = "PROBE" if row["probe"] else flag
+            print(f"[{tag}] {task['id']}#{i}  turns={row['turns']}  {row['secs']}s  "
                   f"{sp}  f2p={ok_fail} p2p={ok_reg}")
 
     if not rows:
         return
     print("\n" + "=" * 56)
     for r in rows:
-        print(f"{r['task']:<14} {'PASS' if r['passed'] else 'FAIL':<5} "
+        print(f"{r['task']:<16} {'PASS' if r['passed'] else 'FAIL':<5} "
               f"turns={r['turns']:<3} {r['secs']}s")
-    n = len(rows)
-    ok = sum(r["passed"] for r in rows)
-    print(f"\n总分：{ok}/{n} = {ok / n:.0%}")
-    print(f"明细已追加到 {RESULTS}")
+
+    # 工程基准和能力探针分开算。
+    # 混在一起算总分，会让「7B 缺某条领域直觉」看起来像「harness 有 bug」，
+    # 后面做消融时这个噪声会盖住真实信号。
+    eng = [r for r in rows if not r["probe"]]
+    prb = [r for r in rows if r["probe"]]
+    if eng:
+        ok = sum(r["passed"] for r in eng)
+        print(f"\n工程基准：{ok}/{len(eng)} = {ok / len(eng):.0%}")
+    else:
+        print("\n工程基准：（本轮没有跑）")
+    if prb:
+        by: dict[str, list[bool]] = {}
+        for r in prb:
+            by.setdefault(r["task"], []).append(r["passed"])
+        print("能力探针（不计入基准分，0 分是读数不是缺陷）：")
+        for tid, res in by.items():
+            print(f"  {tid:<16} {sum(res)}/{len(res)}")
+    print(f"\n明细已追加到 {RESULTS}")
 
 
 if __name__ == "__main__":

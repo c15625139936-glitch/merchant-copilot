@@ -13,7 +13,7 @@ ai-coding-lab/
 │   ├── evalrun.py          # 评测器：fail_to_pass + pass_to_pass + trace 落盘
 │   ├── check_llm.py        # 模型体检：端点 / 模型 / 协议 / 上下文
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
-│   └── tasks.json          # 5 个任务，各自对应一个真实小 bug
+│   └── tasks.json          # 3 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
 ├── sandbox/                # 运行时生成：每个任务的隔离副本 + trace.json
 └── results.jsonl           # 运行时生成：每次评测一行
@@ -80,12 +80,27 @@ Ollama 默认上下文只有几千 token，agent 一轮 `read_file` 就可能顶
 # 冒烟：单个任务 + 看全程对话
 python lab/evalrun.py --task t1_textstat --verbose
 
-# 全量 5 个任务
+# 全量（工程基准 + 能力探针，分开报分）
 python lab/evalrun.py
 
-# 算 pass@3（每任务跑 3 次）
-python lab/evalrun.py --runs 3
+# 只跑工程基准（日常开发循环，约 7 分钟）
+python lab/evalrun.py --task t1_textstat --task t3_cache --task t4_dates --runs 3
+
+# 只读能力探针（0 分是读数，不是缺陷）
+python lab/evalrun.py --task t2a_money_round --task t2b_money_split --task t5_parser --runs 3
 ```
+
+**工程基准 vs 能力探针**（`tasks.json` 里 `"probe": true` 的那几个）：
+
+| 任务 | 性质 | 考的是 |
+|---|---|---|
+| `t1_textstat` / `t3_cache` / `t4_dates` | 工程基准 | 改一个表达式就能修好，测 harness 该被评价的地方 |
+| `t2a_money_round` | 能力探针 | 缺 API 知识：`ROUND_HALF_UP` vs 银行家舍入 |
+| `t2b_money_split` | 能力探针 | 缺领域直觉：金额要换成整数分分配 |
+| `t5_parser` | 能力探针 | 缺结构性改动：要新增一条「跳过空段」的语句 |
+
+混在一起算总分，会让「模型缺某条直觉」看起来像「harness 有 bug」。分开报，
+消融实验时才看得见真信号。
 
 ## 判分逻辑
 
@@ -227,5 +242,5 @@ python lab/evalrun.py --runs 3
 ## 注意
 
 - 靶场里的 bug 是刻意植入的，只用于练习"定位 → 修复 → 验证"这个闭环。
-- 本地 7B 模型在 5 个任务上大概率拿不到满分，**这是正常的**。
+- 本地 7B 在工程基准上能拿满分，在能力探针上大概率拿不到，**这是正常的**。
   你的目标不是刷到 100%，而是让分数随你的每一次改动单调上升。

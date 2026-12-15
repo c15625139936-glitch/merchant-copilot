@@ -39,7 +39,7 @@ SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根�
 3) search      {{"pattern": "def \\w+", "glob": "*.py"}}
    返回 文件:行号:内容。用来定位符号在哪个文件。
 
-4) run_tests   {{"path": "tests/test_money.py"}}
+4) run_tests   {{"path": "tests/test_money_round.py"}}
    只允许运行 pytest。用它来确认修改是否让测试变绿。
 
 5) undo_edit   {{"path": "money.py"}}

@@ -9,7 +9,7 @@
 ai-coding-lab/
 ├── lab/
 │   ├── agent.py            # agent 主循环（文本协议 + 上下文压缩）
-│   ├── tools.py            # 四个工具：read_file / edit_file / search / run_tests
+│   ├── tools.py            # 六个工具：read_file / edit_file / write_file / search / run_tests / undo_edit
 │   ├── evalrun.py          # 评测器：fail_to_pass + pass_to_pass + trace 落盘
 │   ├── check_llm.py        # 模型体检：端点 / 模型 / 协议 / 上下文
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）

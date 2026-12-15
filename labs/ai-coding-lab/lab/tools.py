@@ -26,11 +26,13 @@ def clip(text: str, limit: int = MAX_OUT) -> str:
     return f"{head}\n...[已省略 {len(text) - limit} 字符]...\n{tail}"
 
 
-def _syntax_error(p: Path) -> str:
+def _syntax_error(p: Path, hint: str = "") -> str:
     """写后校验：能不能编译。返回空串表示通过。
 
     这是 harness 最便宜的一道闸——compile() 在进程内，微秒级，
     但能挡住"编辑成功了、文件却跑不起来"这种最致命的中间态。
+    hint 要按工具给不同的话：edit_file 的常见死法是 old 只罩住半个语句，
+    write_file 的常见死法是漏掉缩进层级、整块代码没包进函数。
     """
     try:
         compile(p.read_text(), str(p), "exec")
@@ -39,8 +41,7 @@ def _syntax_error(p: Path) -> str:
         bad = (e.text or "").rstrip()
         return (f"  第 {e.lineno} 行：{e.msg}\n"
                 f"  出错行：{bad!r}\n"
-                f"  → 最常见原因：old 只匹配到行内片段，而 new 是整行以上的代码，"
-                f"导致新行没有缩进。")
+                f"  → {hint or '最常见原因：old 只匹配到行内片段，而 new 是整行以上的代码，导致新行没有缩进。'}")
 
 
 def _failure_digest(out: str) -> str:
@@ -190,6 +191,44 @@ class Tools:
                     f"再用【带缩进的整行】做 old 重新替换。")
         self._hist.append({"path": path, "before": src, "how": "exact"})
         return f"OK: 已替换 {path} 中 1 处。文件现在共 {len(p.read_text().splitlines())} 行。"
+
+    # --- 工具 6：整文件重写（唯一还没验证过的变量） ---
+    def write_file(self, path: str, content: str) -> str:
+        """整文件重写。存在的唯一理由是那条一直没被验证的假设：
+
+        六次干预改的都是"模型看到什么"，全部无效。剩下最可能的瓶颈是
+        **表达通道**——它得用 old/new 差量描述一个结构性改动（"加一条
+        if not k: continue" / "把 * people 换成余数分配"）。差量格式天生
+        不擅长表达"插入语句"，于是它只能在表达式里越加越多条件。
+        给一整块可以重写的文本，如果失败形态变了，瓶颈就在通道；如果
+        形态照旧是"给表达式加条件"，那 t2b/t5 就此结案。"""
+        p = self._p(path)
+        if not p.exists():
+            return (f"ERROR: 文件不存在 {path}。write_file 只能重写已有文件，"
+                    "不能新建——这个沙箱里不该出现新文件。")
+        src = p.read_text()
+        if content.strip() == src.strip():
+            return ("ERROR: 你写的内容和文件现在完全一样，空操作，测试不会变。"
+                    f"先 read_file {path} 看清现状，或者用 edit_file 只改那一行。")
+        old_n = len(src.splitlines())
+        p.write_text(content)
+        err = _syntax_error(
+            p, "整文件重写的常见死法：某一块代码没包进 def 里、缩进层级错位、"
+               "字符串引号没闭合。")
+        if err:
+            p.write_text(src)
+            return (f"ERROR: 重写后的 {p.name} 有语法错误，已回滚（文件等于没改）。\n"
+                    f"{err}\n"
+                    f"先用 read_file {path} 拿到真实内容，在它基础上改，"
+                    "不要凭记忆重写。")
+        self._hist.append({"path": path, "before": src, "how": "write"})
+        new_n = len(p.read_text().splitlines())
+        warn = ""
+        if old_n >= 8 and new_n < old_n * 0.6:
+            warn = (f"\n⚠ 原文件 {old_n} 行，你写成了 {new_n} 行。如果只是要改一处，"
+                    "你很可能把文件里别的内容删掉了——立刻 run_tests，一旦发现多出"
+                    f"失败用例，用 undo_edit(\"{path}\") 撤回。")
+        return f"OK: 已整文件重写 {path}（{old_n} 行 → {new_n} 行）。{warn}"
 
     # --- 工具 5：撤回上一次改动（模型改坏了自己退不回去，就必须给它一扇门） ---
     def undo_edit(self, path: str = "") -> str:

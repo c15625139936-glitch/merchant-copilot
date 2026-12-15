@@ -46,6 +46,13 @@ SYSTEM = """你是一个在代码仓库里工作的编码 agent。工作区根�
    撤回对该文件的**上一次**成功改动，回到改动前的内容。path 必填（不填会报错）。
    一旦发现自己把原本能跑的用例改崩了，先撤回，别在坏地基上继续加。
 
+6) write_file  {{"path": "money.py", "content": "<改好之后的完整文件内容>"}}
+   把整个文件重写一遍。content 必须是完整文件，从第一行到最后一行，不能只给片段。
+   **什么时候用它**：当你需要的改动不是"改一行"，而是要**增加语句**——
+   比如加一个 if 判断、加一次循环、把一行拆成三行、换一种算法。
+   这类改动用 edit_file 很难表达（old/new 只装得下替换，装不下"插入"）。
+   edit_file 改不下去的时候，read_file 拿到全文，在全文基础上改，再用 write_file 写回。
+
 硬性规则：
 - 绝对不许修改 tests/ 目录下的任何文件。测试就是需求说明书。
 - 改文件之前必须先 read_file 读它。
@@ -185,7 +192,7 @@ class Agent:
         fn = getattr(self.tools, name, None)
         if fn is None or name == "list_files":
             return (f"ERROR: 未知工具 {name!r}。可用："
-                    "read_file / edit_file / search / run_tests / undo_edit")
+                    "read_file / edit_file / write_file / search / run_tests / undo_edit")
         if not isinstance(args, dict):
             return "ERROR: args 必须是对象"
         try:
@@ -250,10 +257,10 @@ class Agent:
                 # 拦它就是把自己给的"下一步"堵死：t5_parser#1 里它照着提示去
                 # read_file tests/，结果被"和上一轮完全一样"连拦 15 次，
                 # last_sig 冻在那一轮再也不动，剩下 16 轮全是死循环。
-                if name == "edit_file" and (sig == last_sig or sig in seen_calls):
+                if name in ("edit_file", "write_file") and (sig == last_sig or sig in seen_calls):
                     why = ("它和你上一轮发出的完全一样"
                            if sig == last_sig else
-                           f"它和你在第 {seen_calls[sig]} 轮发出的 edit_file 完全一样")
+                           f"它和你在第 {seen_calls[sig]} 轮发出的 {name} 完全一样")
                     parts = [f"ERROR: 这个调用被拦下、没有执行——{why}。",
                              "你在一处来回摆，继续微调同一行不会让测试变绿。"]
                     if self.tools.last_digest:

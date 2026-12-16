@@ -259,6 +259,10 @@ def main():
     with open(args.out, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     print(f"报告已写：{args.out}")
+    print(f"  大事务：主库写 {rows_written:,} 行用了 {big_ms:,} ms")
+    print(f"  延迟峰值：{peak_lag if peak_lag is not None else '未采到'} 秒　追平 {catchup_ms:,} ms")
+    print(f"  读己之写：首次去从库读 {'可见' if first_visible else '不可见'}，"
+          f"{visible_ms if visible_ms is not None else '>20000'} ms 后可见")
     pri.close(); rpl.close()
 
 

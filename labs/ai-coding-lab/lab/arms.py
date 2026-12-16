@@ -87,9 +87,19 @@ def preflight(base_url: str, model: str) -> list[str]:
     except json.JSONDecodeError:
         bad.append(f"端点 {url} 返回的不是 JSON（可能是代理/网关页）")
 
+    # 3G 不是拍脑袋：2026-12-16 那批在 best 臂第 2 局写盘时磁盘变成 0 字节，
+    # 报错是"复制 test_textstat.cpython-315.pyc 失败"。1G 的阈值没拦住它，
+    # 因为 20 局 × 每局几个 pyc + trace 归档，一路上都在吃空间。
     free_gb = shutil.disk_usage(Path.home()).free / 2**30
-    if free_gb < 1.0:
-        bad.append(f"磁盘剩余 {free_gb:.1f}G，离满不远；每轮要复制一份靶场，先清一点")
+    if free_gb < 3.0:
+        bad.append(f"磁盘只剩 {free_gb:.1f}G（阈值 3G）。先清：\n"
+                   f"     du -sh sandbox traces 2>/dev/null\n"
+                   f"     rm -rf sandbox/* && find . -name __pycache__ -prune -exec rm -rf {{}} +")
+
+    pyc = list((HERE.parent / "fixtures").rglob("__pycache__"))
+    if pyc:
+        bad.append(f"靶场被污染：fixtures 下有 {len(pyc)} 个 __pycache__。"
+                   "先清掉（复制时也会忽略，但它说明有人在靶场里直接跑过测试）")
 
     return bad
 

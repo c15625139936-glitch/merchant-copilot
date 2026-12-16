@@ -16,6 +16,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE.parent / "fixtures" / "repo"
+
+# 复制靶场时永远别带上生成物。2026-12-16 用户那台机器上，
+# 磁盘被写到 0 字节，报错的样子是"复制 test_textstat.cpython-315.pyc 失败"——
+# 一个跟实验毫无关系的字节数把整批 best 臂打死了。
+COPY_IGNORE = shutil.ignore_patterns("__pycache__", ".pytest_cache", "*.pyc")
 RESULTS = HERE.parent / "results.jsonl"
 # 每批 trace 单独归档：sandbox/<task>_r<n> 会被下一批原地覆盖，
 # 这已经让我两次拿不到"上一批到底碰了哪些文件"。归档后永不丢。
@@ -86,7 +91,9 @@ def _trace_stats(trace: list[dict], target: str = "") -> dict:
 def run_pytest(root: Path, targets: list[str]) -> tuple[int, str]:
     cmd = [sys.executable, "-m", "pytest", "-q", "--no-header",
            "-p", "no:cacheprovider", *targets]
-    r = subprocess.run(cmd, cwd=root, capture_output=True, text=True, timeout=300)
+    env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+    r = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
+                       timeout=300, env=env)
     return r.returncode, (r.stdout + r.stderr)
 
 
@@ -106,6 +113,21 @@ def power_state() -> str:
     return "?"
 
 
+def code_fp() -> str:
+    """当前 harness 的指纹：lab/ 下所有 .py 的内容哈希，取前 8 位。
+
+    为什么必须有：2026-12-16 那批 best 臂跑到一半磁盘满了，前 9 行是**上一版代码**
+    跑出来的、第 10 行是新代码跑出来的，而归因表把 10 行当成一个臂统计。
+    混版本比没有结论更坏——它给出一个看起来正常的数字。
+    """
+    import hashlib
+    h = hashlib.sha1()
+    for f in sorted(HERE.glob("*.py")):
+        h.update(f.name.encode())
+        h.update(f.read_bytes())
+    return h.hexdigest()[:8]
+
+
 def baseline_green(all_tests: list[str]) -> list[str]:
     """在未修改的基线上，哪些测试文件本来就是绿的。
 
@@ -115,7 +137,7 @@ def baseline_green(all_tests: list[str]) -> list[str]:
     """
     tmp = HERE.parent / "sandbox" / "_baseline"
     shutil.rmtree(tmp, ignore_errors=True)
-    shutil.copytree(FIXTURE, tmp)
+    shutil.copytree(FIXTURE, tmp, ignore=COPY_IGNORE)
     green = []
     for t in all_tests:
         rc, _ = run_pytest(tmp, [t])
@@ -128,7 +150,7 @@ def baseline_green(all_tests: list[str]) -> list[str]:
 def score(root: Path, fail_test: str, other_tests: list[str]) -> tuple[bool, bool, str]:
     # 判分前强制还原 tests/，杜绝改测试作弊
     shutil.rmtree(root / "tests", ignore_errors=True)
-    shutil.copytree(FIXTURE / "tests", root / "tests")
+    shutil.copytree(FIXTURE / "tests", root / "tests", ignore=COPY_IGNORE)
     rc_fail, out_fail = run_pytest(root, [fail_test])
     rc_reg, out_reg = run_pytest(root, other_tests) if other_tests else (0, "")
     return rc_fail == 0, rc_reg == 0, (out_fail + out_reg)[-2500:]
@@ -226,6 +248,8 @@ def main() -> None:
               "做对比实验前请插上电源。")
     print()
 
+    FP = code_fp()             # 整批共用一个指纹，写进每一行
+    print(f"harness 指纹 {FP}（lab/*.py 内容哈希；混版本的行不能在同一个臂里比较）")
     rows = []
     excep_streak = 0          # 连续"模型调用异常"次数
     for task in tasks:
@@ -233,7 +257,7 @@ def main() -> None:
         for i in range(args.runs):
             work = HERE.parent / "sandbox" / f"{task['id']}_r{i}"
             shutil.rmtree(work, ignore_errors=True)
-            shutil.copytree(FIXTURE, work)
+            shutil.copytree(FIXTURE, work, ignore=COPY_IGNORE)
 
             t0 = time.time()
             ag = Agent(root=work, model=args.model, base_url=args.base_url,
@@ -254,7 +278,18 @@ def main() -> None:
                 res = {"ok": False, "turns": 0,
                        "final": f"EXCEPTION {type(e).__name__}: {e}"}
 
-            ok_fail, ok_reg, detail = score(work, task["test"], others)
+            try:
+                ok_fail, ok_reg, detail = score(work, task["test"], others)
+            except (OSError, shutil.Error) as e:
+                # 磁盘满是最常见的一种，而且它和实验完全无关。
+                # 原来它会一路抛到 main 外面，把整批打成"退出码 1"，
+                # 而归因表照样拿着旧行出表 —— 这是最坏的一种失败：看起来有数据。
+                print(f"\n!!! 判分阶段写盘失败：{e}")
+                print("   多半是磁盘满了。清一下再来：")
+                print("     du -sh sandbox traces")
+                print("     rm -rf sandbox/* && find . -name __pycache__ -prune -exec rm -rf {} +")
+                print("   ★ 本批不算数：同一臂里的行现在混着两个版本，别拿去比较。")
+                return 3
             passed = ok_fail and ok_reg
             # 每轮耗时单独记一条：总时长没法区分"轮数多"和"每轮变慢"，
             # 而这两件事的修法完全不同（压缩上下文 vs 换机器/换模型）。
@@ -271,6 +306,7 @@ def main() -> None:
                 "exec_first": bool(getattr(args, "exec_first", False)),
                 "noop_gate": bool(getattr(args, "noop_gate", True)),
                 "anchor": bool(getattr(args, "anchor", True)),
+                "code": FP,
                 "arm": getattr(args, "arm", ""),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],

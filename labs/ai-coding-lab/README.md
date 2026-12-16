@@ -53,6 +53,11 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
   原因见 RESULTS 二十轮：仓库里有几个 bug 的断言几乎一样（都是 `0.12 == 0.13`），
   r5 就是跑错了文件、看到同样可信的红灯、然后把已经改对的修复 undo 掉了。
   `--no-anchor` 可复现旧行为。
+- **磁盘**：预检要求 ≥3G。满了会让判分阶段写盘失败，此时脚本会 `exit 3` 并说明
+  “本批不算数”——因为同一臂里已经混了两版代码。清理：`rm -rf sandbox/*` +
+  `find . -name __pycache__ -prune -exec rm -rf {} +`。
+- **版本指纹**：每行结果带 `code`（`lab/*.py` 内容哈希）。同一臂出现两个指纹就**拒绝出表**，
+  无指纹的行算旧版。要强行看加 `--allow-mixed`。
 - **读数可疑时先 `rescan`，不要重跑**：
   `.venv/bin/python lab/rescan.py --task t6_report`。它只读 `traces/` 与
   `results.jsonl`，用同一套口径重算，几秒出表。**trace 是原始证据，

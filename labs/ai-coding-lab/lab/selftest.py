@@ -212,6 +212,47 @@ def _offtarget_banner() -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _fixture_pristine() -> None:
+    """靶场必须是干净的：不许有 __pycache__ / .pyc / sandbox 残留。
+
+    这不是洁癖。2026-12-16 用户那台机器写满磁盘时，报错信息是
+    "复制 fixtures/repo/tests/__pycache__/test_textstat.cpython-315-pytest-9.2.0.pyc 失败"——
+    一个本不该存在的文件出现在错误路径里，害我在几百行 traceback 里找了半天。
+    靶场里有生成物，说明有人（包括我）在靶场里直接跑过测试。
+    """
+    junk = [p for p in (HERE.parent / "fixtures").rglob("*")
+            if p.name in ("__pycache__", ".pytest_cache") or p.suffix == ".pyc"]
+    assert not junk, (f"靶场里有 {len(junk)} 个生成物，先清：\n"
+                      "  find fixtures -name __pycache__ -prune -exec rm -rf {} +")
+
+
+def _code_fp_stable() -> None:
+    """harness 指纹必须存在且稳定；变了就说明 lab/ 下有文件改动。"""
+    from evalrun import code_fp
+    a = code_fp()
+    assert len(a) == 8, a
+    assert a == code_fp(), "同一进程里两次算出的指纹不一致"
+
+
+def _mixed_version_guard() -> None:
+    """同一臂混两个 harness 版本的 n 不许出表。
+
+    用户那台机器上真实发生过：best 臂跑到第 2 局磁盘写满，前 9 行是旧版代码、
+    第 10 行是新版，归因表把 10 行当一个臂统计，看起来完全正常。
+    """
+    import compare_arms
+    rows = [
+        {"task": "x", "arm": "a", "run": 0, "passed": True, "turns": 5, "code": "aaaaaaaa"},
+        {"task": "x", "arm": "a", "run": 1, "passed": False, "turns": 6},   # 无指纹
+    ]
+    try:
+        compare_arms.report(rows, ["a"])
+    except SystemExit as e:
+        assert e.code == 2, e.code
+    else:
+        raise AssertionError("混版本没有拒绝出表")
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -224,6 +265,9 @@ def main() -> int:
         ("所有 help 无裸 %（3.15 注册期不崩）", _help_percent),
         ("每道闸都真的被数到（不是恒为 0 的列）", _gate_counting),
         ("跑错测试文件时先报目标测试的真实结果", _offtarget_banner),
+        ("靶场干净（没有 __pycache__ / .pyc）", _fixture_pristine),
+        ("harness 指纹可用", _code_fp_stable),
+        ("同一臂混版本时不替代出表", _mixed_version_guard),
     ):
         check(name, fn)
     print()

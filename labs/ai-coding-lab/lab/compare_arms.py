@@ -39,6 +39,25 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
     很快就会出现"同一个数在两个脚本里不一样"，然后没人再信这张表。
     """
 
+    # 先看有没有混版本：同一个（任务, 臂）里出现两个 harness 指纹，
+    # 说明这一臂被中断过、前后是两版代码。这样的 n 是假的，宁可不出表。
+    fps: dict[tuple, set] = defaultdict(set)
+    for r in rows:
+        # 没有指纹的行是"加指纹之前"的批次，也算一个版本：
+        # 用户那台机器上 best 臂正是 9 行旧版 + 1 行新版，不加这一条就漏过去了。
+        fps[(r.get("task", "?"), r.get("arm") or "（早期批次）")].add(
+            r.get("code") or "（无指纹·旧版）")
+    mixed = {k: v for k, v in fps.items() if len(v) > 1}
+    if mixed and "--allow-mixed" not in sys.argv:
+        print("✗ 这些臂里混了两个以上 harness 版本，n 不可信，不出表：")
+        for (t, a), v in mixed.items():
+            print(f"    {t} / {a}：{', '.join(sorted(v))}")
+        print("\n  多半是某一臂跑到一半被打断（磁盘满 / Ctrl-C / 断网）。")
+        print("  处理：把那一臂重跑满 n；确实要强行看，加 --allow-mixed。")
+        # 必须真的让进程非 0 退出：report() 的返回值没人看，
+        # 而"出了警告但退出码 0"会被 arms.py 当成正常结束。
+        raise SystemExit(2)
+
     by = defaultdict(list)
     for r in rows:
         by[(r.get("task", "?"), r.get("arm") or "（早期批次）")].append(r)
@@ -89,7 +108,7 @@ def main() -> int:
     arms = None
     if "--arms" in sys.argv:
         arms = sys.argv[sys.argv.index("--arms") + 1].split(",")
-        tasks = [t for t in tasks if t != arms]
+        tasks = [t for t in tasks if t not in arms]   # arms 是 list，原写法永远不相等
     if not RESULTS.exists():
         print("results.jsonl 还不存在")
         return 1

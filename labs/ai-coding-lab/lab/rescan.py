@@ -15,7 +15,7 @@ import json
 import sys
 from pathlib import Path
 
-from compare_arms import report
+from compare_arms import report  # noqa: E402  （同一套口径，混版本检查也在一起）
 from evalrun import _trace_stats
 
 HERE = Path(__file__).resolve().parent

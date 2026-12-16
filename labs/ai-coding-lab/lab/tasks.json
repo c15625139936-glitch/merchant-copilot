@@ -7,7 +7,8 @@
     "tests/test_cache.py",
     "tests/test_dates.py",
     "tests/test_parser.py",
-    "tests/test_report.py"
+    "tests/test_report.py",
+    "tests/test_contract.py"
   ],
   "tasks": [
     {

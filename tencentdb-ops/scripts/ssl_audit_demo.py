@@ -259,7 +259,7 @@ def main():
         "| --- | --- |",
         f"| 明文 `--ssl-mode=DISABLED` | {'**客户端拦下 2061**' if denied_2061 else '未按预期报错'}（caching_sha2_password 要求安全通道，请求未到服务端） |",
         f"| 明文 + `--get-server-public-key` | {'**账号级拦下 1045**' if denied_1045 else '未按预期报错'}（REQUIRE SSL 生效，但报的是“认证失败”） |",
-        f"| 明文 + 全局 `require_secure_transport=ON` | {'**全局级拦下 3159**' if denied_3159 else '未按预期报错'}（这个码只属于全局开关） |",
+        f"| 明文 + 全局 `require_secure_transport={rt_now}`（改 root 连） | {'**全局级拦下 3159**' if denied_3159 else '未按预期报错'}（这个码只属于全局开关） |",
         f"| pymysql 显式带 CA | {'**通过**，套件 ' + cipher if tls_ok else '失败 ' + tls_err} |",
         "", f"协商到的 TLS 版本：`{version or '—'}`", "",
         "四条要点：", "",
@@ -267,7 +267,10 @@ def main():
         "`2061` 是客户端层的（`caching_sha2_password` 必须先有安全通道，请求压根没发出去）；"
         "`1045 Access denied` 是账号级的（服务端按“认证失败”统一回，**故意不告诉你“是因为没加密”**，避免泄露账号策略）；"
         "`3159 Connections using insecure transport are prohibited` 只属于全局 `require_secure_transport`。"
-        "**排查“连不上”之前，先分清卡在哪一层**——这次实测里，`--get-server-public-key` 那步拿到的就是 1045 而不是 3159。",
+        "**排查“连不上”之前，先分清卡在哪一层**。这次实测有两个反直觉发现："
+        "一是 `--get-server-public-key` 那步拿到的是 1045 而不是 3159；"
+        "二是**把全局开关打开后，`app_ssl` 仍然只报 1045** —— 说明账号级检查先于全局检查，"
+        "账号侧一旦被拒就永远看不到 3159。要单独验证全局那一层，必须换一个不要求 SSL 的账号（本报告用 root）去试。",
         "2. MySQL 8 初始化时会**自动生成自签证书**（datadir 里的 `ca.pem` / `server-cert.pem`），"
         "所以“开 SSL”在自建环境里几乎是零成本的；云上则要下载控制台签发的 CA。",
         "3. **强制加密有两层开关**：全局 `require_secure_transport=ON` 要求所有连接加密（一刀切，容易打断老应用，报 3159），"

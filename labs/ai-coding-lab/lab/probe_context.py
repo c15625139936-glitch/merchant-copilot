@@ -68,6 +68,10 @@ def _scan(trace, num_ctx: int, budget_chars: int):
             cross_turn = turn
         if compacted_at is None and cum > budget_chars:
             compacted_at = turn
+    # 有真实压缩事件时以事件为准：估算是按可见文本累加的，不含 system prompt 与工具说明，
+    # 所以会出现"实压=1 但估算没到预算"的情况（r0）。两个数打架时，事件是证据，估算是猜测。
+    if real:
+        compacted_at = min((t.get("turn") or 0) for t in real)
     return {
         "real_compact": len(real),
         "last_turn": max(by_turn),

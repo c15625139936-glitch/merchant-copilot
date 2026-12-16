@@ -381,6 +381,11 @@ def _probe_context_scan() -> None:
     assert s["compact_turn"] == 8, s
     assert s["peak_chars"] == 3015 * 20, s     # 3000 + len("<tool>{}</tool>")
     assert probe_context._scan([], 8192, 24000) is None, "空轨迹必须返回 None，不许编 0"
+    # 有真实压缩事件时，压缩轮必须取事件轮次，不能被"估算没到预算"盖掉
+    real = [{"turn": 1, "type": "observation", "text": "x" * 2000},
+            {"turn": 9, "type": "compact", "text": "c", "before": 9000, "after": 4000}]
+    r = probe_context._scan(real, num_ctx=16384, budget_chars=15728)
+    assert r["compact_turn"] == 9 and r["real_compact"] == 1, r
 
 
 def _compact_budget_from_num_ctx() -> None:

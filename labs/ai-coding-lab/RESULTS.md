@@ -2115,3 +2115,92 @@ grep -c "不是本任务的目标测试" traces/t6_report__first__r1.json traces
 - `--seq` 每条跑测标注 `[带锚定提醒]` / `[无锚定]`：臂的锚定状态**只能从正文认**，
   不能从臂名推——臂名两代混用，这已经是踩过的坑。
 - selftest 19 项加了 `hit_by` 断言（两处同构必须分别计数）。
+
+## 第三十七轮：`grep` 把世界分开了，而「跑错」这一列一直是假的
+
+### 判据读完：`first` 是旧世界，`best` 有锚定，而且 `best` 也一直在跑错
+
+```
+traces/t6_report__first__r1.json:0     ← 无锚定
+traces/t6_report__best__r1.json:6      ← 有锚定
+```
+
+`best` r1 的 18 轮（`--seq`）：
+
+```
+t1  读 money.py
+t2  改 money.py
+t3  跑 tests/test_money_round.py → 红          [带锚定提醒]
+t7  读 test_report.py
+t8  改 fmt.py  把 fmt_money 改名 format_currency   ← 三十三轮那局
+t10 跑 tests/test_money_round.py → 绿 2 passed    ← 别人的绿
+t12 改签名回来 / t13 又红 / t14 撤销 / t17 再写一遍
+t18 跑 tests/test_money_round.py → 红
+```
+
+**8 次 `run_tests`，全是 `test_money_round.py`，一次没跑 `test_report.py`。**
+锚定文案（「本任务要修的是 tests/test_report.py」）就在返回头部，出现了 6 次，它读到了，行为没变。
+
+按判据第二格：**锚定已失效 → 上裁判唯一化。**
+
+### 更要紧的：归因表的「跑错」列一直是假的
+
+`_runs()` 原来从**返回文本**里找 `_tracepytest.py … xxx.py`。锚定一开，返回文本里
+第一个 `.py` 是**提示头里替它跑的目标测试**，它自己跑的那个排在后面 ——
+于是 `跑错` 被数成 0。
+
+- `best` r1 实际跑错 **8** 次，表里记 **2**
+- 「锚定把跑错从 30 压到 0」（第二十轮）**至少一半是计数器看不见**，
+  不是它改了行为
+
+已改为从 `run_tests` 的**调用参数**读。代价：**历史行的 `跑错` 列系统性偏低，
+不能与新行比** —— 这是"混版本"的第三型：不是 code 指纹变了，是**同一列的口径变了**。
+凡是引用过 `跑错` 的结论（二十轮那句）都要按"当时数不到"重读。
+
+### 干预：裁判唯一化（`--single-judge` / 新臂 `judge`）
+
+非目标的 `run_tests` **在起 pytest 之前**拒绝执行，替它跑裁判并把裁判结果作为全部返回。
+不再给"别人的红/绿"—— 因为 t10 那个绿正是 t14 撤销的触发源。
+
+第一版实现写错了：**先跑、再拒绝**。文案说「没有执行」，spy 里却有那次调用。
+selftest 第 20 项就是靠 spy 抓到的（断言"拒绝执行却真的跑了它"）。已前移到 pytest 之前。
+**这已经是这个项目第五次"文案与事实不符"**，而且每次都是我写的。
+
+selftest 第 20 项还钉住三件事：全量 `tests` 仍放行（那不是别人的测试，是自查回归）、
+关掉开关时保持旧行为（否则分不清是谁在起作用）、以及命令行必须带 `-p no:faker`。
+
+### 顺手砍掉每次调用 14 秒：`faker` 的 pytest 插件
+
+实测（同一台机器，同一批测试）：
+
+| 命令 | 耗时 |
+|---|---|
+| `pytest -q … tests/test_report.py` | **15.1 s** |
+| 加 `-p no:faker` | **0.77 s** |
+| 只加 `-p no:anyio` | 14.6 s |
+| 只加 `-p no:libtmux` | 15.3 s |
+
+**`faker` 的插件每次加载要 14 秒**，而这些测试跟它毫无关系。
+一次 `run_tests` 付一次，一局 15 次就是三分半纯启动开销；判分（`evalrun.run_pytest`）
+还要跑好几遍全量，同样在付。
+
+两处都加了 `-p no:faker`。这是本项目最便宜的一次提速：一个参数换掉每次调用的固定成本。
+
+**给你的那条命令**（在你 Mac 上量一下自己是不是也在付这笔钱）：
+
+```bash
+cd ~/mc-lab/labs/ai-coding-lab
+time .venv/bin/python -m pytest -q --no-header -p no:cacheprovider tests/test_report.py
+time .venv/bin/python -m pytest -q --no-header -p no:faker -p no:cacheprovider tests/test_report.py
+```
+
+两行差多少，就是你每轮白等多少。
+
+### 判据（写死，跑 `judge` 臂 10 局之前）
+
+| 读数 | 结论 |
+|---|---|
+| `judge_refused` ≥1 且 `撤销`+`改签名` = 0，通过 ≥1/10 | 裁判唯一化成立 → 下一层是"目标测试红了之后选哪一处" |
+| `judge_refused` ≥1、`撤销`/`改签名` = 0，但 0/10 | 裁判锁住了，它仍在错的地方 → 定题"红了之后怎么选下一处"（行级定位，这次在现配置下取数） |
+| `judge_refused` = 0 | 开关没生效（仪器问题，先修再谈结论） |
+| `撤销`/`改签名` 与 `best` 相当 | 干预无效 → 作废，主题记一笔 |

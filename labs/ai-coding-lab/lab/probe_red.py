@@ -62,8 +62,20 @@ def _calls(trace: list[dict]) -> dict[int, list[tuple[str, dict]]]:
 
 
 def _obs(trace: list[dict]) -> dict[int, str]:
-    return {t.get("turn", 0): t.get("text", "")
-            for t in trace if t.get("type") != "assistant"}
+    """轮次 -> 该轮**全部** observation 拼起来。
+
+    原来用 dict 推导式，同一轮的后一条会把前一条盖掉：best r1 的 t15/t18 是
+    `run_tests` + 「上下文压缩：…」两条 observation，结果跑测的颜色被压缩事件
+    冲掉，读数器报"无结论"。压缩是自己造的事件，它不该有权限覆盖测试结果。
+    """
+    out: dict[int, str] = {}
+    for t in trace:
+        if t.get("type") == "assistant":
+            continue
+        turn = t.get("turn", 0)
+        out[turn] = (out[turn] + "\n" + t.get("text", "")) if turn in out \
+            else t.get("text", "")
+    return out
 
 
 def _cls(name: str, a: dict) -> str:

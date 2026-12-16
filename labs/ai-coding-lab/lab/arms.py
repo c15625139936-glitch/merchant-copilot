@@ -32,6 +32,10 @@ PRESETS: dict[str, tuple[list[str], str]] = {
         [],
         "默认即最优组合：执行路径 + 放在断言之【前】（t6 到访 85%、轮数中位 8）",
     ),
+    "judge": (
+        ["--single-judge"],
+        "比 best 多一个：非目标 run_tests 直接拒绝执行（裁判唯一化）",
+    ),
     "noanchor": (
         ["--no-anchor"],
         "−anchor（比 best 少：跑错测试文件时照样把别人的红灯算成你的失败）——上一批的行为",

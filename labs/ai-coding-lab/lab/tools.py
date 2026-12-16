@@ -198,7 +198,7 @@ class Tools:
                  exec_trace: bool = True, read_gate: bool = False,
                  offpath: bool = False, exec_first: bool = True,
                  noop_gate: bool = True, target_test: str = "",
-                 anchor: bool = True):
+                 anchor: bool = True, single_judge: bool = False):
         self.root = Path(root).resolve()
         # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
         # --stack 打开时多给几行 traceback 帧。
@@ -225,6 +225,11 @@ class Tools:
         # "你的失败 + 只有第一条 FAILURES"，模型没有理由不信。
         self.target_test = target_test
         self.offtarget_hits = 0
+        # 裁判唯一化：非目标测试直接拒绝执行。锚定只把目标测试的输出附在后面，
+        # 而模型会拿「别人的绿」当成功信号（best r1 t10 绿 → t14 撤销正确修复）。
+        # 信息层已经用尽，这里改成不给。
+        self.single_judge = single_judge
+        self.judge_refused = 0
         # 对照开关：关掉就退回旧行为（跑错文件也当成"你的失败"）。
         # 下一批 best vs noanchor 只差这一个变量。
         self.anchor = anchor
@@ -513,12 +518,31 @@ class Tools:
 
     # --- 工具 4：只允许跑 pytest（权限最小化） ---
     def run_tests(self, path: str = "tests") -> str:
+        dirs = {"", ".", "tests", "tests/"}
+        offtarget = (self.target_test
+                     and path.rstrip("/") not in dirs
+                     and path.rstrip("/") != self.target_test)
+        if offtarget and self.single_judge:
+            # 必须在起 pytest **之前**拒绝。先跑再拒绝等于没拒绝——selftest 抓到过：
+            # 文案说了"没有执行"，spy 里却有那一次调用。
+            self.offtarget_hits += 1
+            self.judge_refused += 1
+            inner = self.run_tests(self.target_test)
+            return (f"✗ 没有执行 {path}：本任务只有一个裁判 {self.target_test}。\n"
+                    "  仓库里另有一个 bug 的断言几乎一模一样（都是 0.12 vs 0.13），"
+                    "跑它的测试只会得到与你任务无关的颜色；那边的绿也不算你修好了。\n"
+                    "  已替你跑裁判，它的结果就是全部：\n\n"
+                    + inner.strip())
+        # `-p no:faker`：faker 的 pytest 插件每次加载要 14 秒（实测 15.1s → 0.77s）。
+        # 一轮 15 次 run_tests 就是三分半钟纯启动开销，而且它跟这些测试毫无关系。
+        # 这是本项目里最便宜的一次提速：一个参数换掉每次调用的固定成本。
+        quiet = ["-p", "no:faker", "-p", "no:cacheprovider"]
         if self.exec_trace:
             cmd = [sys.executable, str(Path(__file__).with_name("_tracepytest.py")),
-                   "-q", "--no-header", "-p", "no:cacheprovider", path]
+                   "-q", "--no-header", *quiet, path]
         else:
             cmd = [sys.executable, "-m", "pytest", "-q", "--no-header",
-                   "-p", "no:cacheprovider", path]
+                   *quiet, path]
         try:
             r = subprocess.run(cmd, cwd=self.root, capture_output=True,
                                text=True, timeout=180)
@@ -534,8 +558,10 @@ class Tools:
         # 仓库里有两个同源 bug，断言长得几乎一样；「失败信息自洽」不能证明
         # 找对了地方。所以这里只给事实，不给"你的失败断言"这种目标化包装。
         dirs = {"", ".", "tests", "tests/"}
-        if self.anchor and self.target_test and path.rstrip("/") not in dirs \
-                and path.rstrip("/") != self.target_test:
+        offtarget = (self.target_test
+                     and path.rstrip("/") not in dirs
+                     and path.rstrip("/") != self.target_test)
+        if offtarget and self.anchor:
             self.offtarget_hits += 1
             # 位置就是权重（这是本项目反复验到的第一条规律）：这条提醒必须
             # 排在最前面，目标测试的**真实输出**紧跟其后。原来它是 append 在

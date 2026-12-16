@@ -388,6 +388,91 @@ def _probe_context_scan() -> None:
     assert r["compact_turn"] == 9 and r["real_compact"] == 1, r
 
 
+def _offtarget_counted_from_calls() -> None:
+    """「跑错测试」必须从调用参数数，不能从返回文本数。
+
+    锚定一开，返回文本里第一个 .py 是目标测试（提示头里替它跑的那次），
+    它自己跑的那个排在后面 —— 于是"跑错"被数成 0。best r1 有锚定、实际跑错 8 次，
+    归因表却记 2 次。这个错会让「锚定有效」这个结论凭空成立。
+    """
+    import evalrun
+    decoy = ("⚠ 这不是本任务的目标测试。本任务要修的是 tests/test_report.py，"
+             "你跑的是 tests/test_money_round.py。\n"
+             "$ _tracepytest.py -q tests/test_report.py\n"
+             "1 failed, 1 passed in 0.3s\n"
+             "$ _tracepytest.py -q --no-header tests/test_money_round.py\n"
+             "2 passed in 0.2s")
+    tr = [
+        {"turn": 1, "type": "assistant", "text":
+         "<tool>" + '{"name": "run_tests", "args": {"path": "tests/test_money_round.py"}}'
+         + "</tool>"},
+        {"turn": 1, "type": "observation", "text": decoy},
+    ]
+    st = evalrun._trace_stats(tr, "tests/test_report.py")
+    assert st["offtarget"] == 1, st
+    assert st["runs"] == 1, st          # 一次调用就是一次，别把提示头里那次数进去
+    # 全量跑不是"跑错"
+    tr2 = [{"turn": 1, "type": "assistant", "text":
+            "<tool>" + '{"name": "run_tests", "args": {"path": "tests"}}' + "</tool>"},
+           {"turn": 1, "type": "observation", "text": "13 failed"}]
+    assert evalrun._trace_stats(tr2, "tests/test_report.py")["offtarget"] == 0
+
+
+def _single_judge_refuses() -> None:
+    """裁判唯一化：非目标测试必须被拒绝，且**真的没有去跑它**。
+
+    这条挡的是「模型拿别人的绿当成功信号」（best r1 t10 绿 → t14 撤销正确修复）。
+    断言里要看两件事：文案拒绝、以及 pytest 一次都没被叫去跑那个文件。
+    """
+    import subprocess
+    import tools
+    from pathlib import Path
+
+    root = Path(tempfile.mkdtemp())
+    (root / "tests").mkdir()
+    (root / "tests" / "test_target.py").write_text("def test_ok():\n    assert True\n")
+    (root / "tests" / "test_decoy.py").write_text("def test_no():\n    assert False\n")
+
+    t = tools.Tools(root, target_test="tests/test_target.py", single_judge=True)
+    seen: list[list[str]] = []
+    real = subprocess.run
+
+    class Fake:
+        returncode = 1
+        stdout = "1 failed in 0.01s"
+        stderr = ""
+
+    def spy(cmd, *a, **kw):
+        seen.append([str(c) for c in cmd])
+        return Fake()
+
+    subprocess.run = spy
+    try:
+        out = t.run_tests("tests/test_decoy.py")
+    finally:
+        subprocess.run = real
+    assert "没有执行" in out, out
+    assert "只有一个裁判" in out, out
+    # faker 插件每次加载 14 秒，跟这些测试毫无关系；必须显式关掉
+    assert any("-p" in c and "no:faker" in c for c in seen), \
+        f"run_tests 没关 faker 插件（每次白付十几秒）：{seen}"
+    assert not any("test_decoy" in " ".join(c) for c in seen), \
+        f"拒绝执行却真的跑了它：{seen}"
+    assert any("test_target" in " ".join(c) for c in seen), \
+        f"拒绝了却没有替它跑裁判：{seen}"
+
+    # 全量跑仍然放行（那不是"别人的测试"，是自己检查有没有弄坏别处）
+    assert t.run_tests("tests") is not None
+    # 关掉开关时保持旧行为（只提醒不拒绝），否则就分不清是谁在起作用
+    t2 = tools.Tools(root, target_test="tests/test_target.py", single_judge=False)
+    subprocess.run = spy
+    try:
+        out2 = t2.run_tests("tests/test_decoy.py")
+    finally:
+        subprocess.run = real
+    assert "没有执行" not in out2, out2
+
+
 def _probe_red_sees_rename() -> None:
     """红灯后的动作必须真数得出来（不是恒 0 的列）。"""
     import probe_red
@@ -518,6 +603,8 @@ def main() -> int:
         ("压缩预算由 num_ctx 推导且真会触发", _compact_budget_from_num_ctx),
         ("读数器真的支持 --run（下过的命令必须存在）", _inspect_edits_has_run),
         ("红灯之后的动作真数得出来（不是恒 0 的列）", _probe_red_sees_rename),
+        ("裁判唯一化：非目标测试被拒绝且真的没跑", _single_judge_refuses),
+        ("跑错测试从调用参数数（不从返回文本）", _offtarget_counted_from_calls),
     ):
         check(name, fn)
     print()

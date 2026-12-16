@@ -19,7 +19,7 @@ ai-coding-lab/
 │   ├── arms.py             # 一条命令跑完一组对照（每臂只差一个变量），跑完直接出归因表
 │   ├── compare_arms.py     # 按臂对比：通过率 + 轮数 + 到过哪些文件 + 干预触发次数
 │   ├── inspect_edits.py    # 纯读归档：看它在某个文件上提交的 old/new 到底写了什么
-│   ├── selftest.py         # 推送前自检（19 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
+│   ├── selftest.py         # 推送前自检（20 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
 │   ├── dryrun.py           # 离线演练四幕：假模型跑完整链路 + 整批两臂×2 局，不花一分钟
 │   ├── rescan.py           # 只读归档重算归因表：读数可疑时不重跑，对着 trace 复核
 │   ├── probe_loops.py      # P2 读数器：从归档里量打转（振荡/套娃/改在不会被执行的文件上）
@@ -88,6 +88,17 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
   `--hit "<一段代码>"` 数「这次编辑碰没碰到这段代码」——**判断它改的是 bug 行还是隔壁行，
   靠这个，不靠肉眼认引号**。`改回` 列是**精确反向**（某次提交正好等于之前某次提交的逆），
   比"组"严：撤了又不叫 undo 的那种，只有它能抓到。
+- **每次 `run_tests` 都在付 `faker` 插件的 14 秒**（实测 15.1s → 0.77s，加
+  `-p no:faker`）。`tools.run_tests` 与 `evalrun.run_pytest` 都已关掉。
+  在自己机器上量一次：`time .venv/bin/python -m pytest -q --no-header -p no:cacheprovider
+  tests/test_report.py`，跟加 `-p no:faker` 的版本比，差值就是每轮白等的时间。
+- **裁判唯一化（`--single-judge` / 臂 `judge`）**：非目标的 `run_tests` 在起 pytest
+  之前**拒绝执行**，替它跑目标测试并把那个结果作为全部返回。锚定只是把目标测试的
+  输出附在后面，而模型会拿「别人的绿」当成功信号（`best` r1：t10 绿 → t14 撤销正确修复）。
+  信息层已经用尽四次，这次改成不给。
+- **`跑错` 这一列在旧行里是假的**：它原是从返回文本抠 `.py`，锚定一开，文本里第一个
+  `.py` 是提示头里替它跑的目标测试，它自己跑的那个排在后面 → `跑错` 被数成 0。
+  现在改从**调用参数**读。历史行的 `跑错` 系统性偏低，不能与新行比。
 - **读数可疑时先 `rescan`，不要重跑**：
   `.venv/bin/python lab/rescan.py --task t6_report`。它只读 `traces/` 与
   `results.jsonl`，用同一套口径重算，几秒出表。**trace 是原始证据，

@@ -40,21 +40,35 @@ GATE_MARKS = {
 }
 
 
-def _runs(trace: list[dict]) -> list[str]:
-    """从轨迹里抠出它到底跑过哪些测试文件。
+DIRS = {"", ".", "tests", "tests/"}
 
-    命令行是 `$ _tracepytest.py ... tests/test_report.py`，所以取
-    `_tracepytest.py` 之后第一个以 .py 结尾的 token。跑目录（`tests`）不算，
-    因为那本来就是全量跑，不是"跑错了"。
-    """
+
+def _calls(trace: list[dict]) -> list[tuple[str, dict]]:
+    """把 tool 调用还原成 (名字, 参数)。"""
+    import json as _json
     import re
-    out: list[str] = []
+    out = []
     for t in trace:
-        if t.get("type") == "assistant":
+        if t.get("type") != "assistant":
             continue
-        for m in re.finditer(r"_tracepytest\.py[^\n]*?(\S+\.py)", t.get("text", "")):
-            out.append(m.group(1))
+        for m in re.finditer(r"<tool>(.*?)</tool>", t.get("text", ""), re.S):
+            try:
+                obj = _json.loads(m.group(1))
+            except _json.JSONDecodeError:
+                continue
+            out.append((obj.get("name", "?"), obj.get("args") or {}))
     return out
+
+
+def _runs(trace: list[dict]) -> list[str]:
+    """它到底跑过哪些测试 —— **从调用参数读，不从返回文本读**。
+
+    原来是从 observation 文本里找 `_tracepytest.py … xxx.py`。锚定一开，
+    返回文本里第一个 .py 是**目标测试**（提示头里替它跑的那次），它自己跑的那个
+    排在后面，于是"跑错"被数成 0。结果：「锚定把跑错从 30 压到 0」这个结论
+    有一半是计数器看不见，不是它改了行为（best r1 有锚定，实际跑错 8 次）。
+    """
+    return [(a.get("path") or "tests") for n, a in _calls(trace) if n == "run_tests"]
 
 
 def _trace_stats(trace: list[dict], target: str = "") -> dict:
@@ -82,15 +96,18 @@ def _trace_stats(trace: list[dict], target: str = "") -> dict:
                 gates[k] += txt.count(mark)
             offp += txt.count("不在这次失败的执行路径里")
     runs = _runs(trace)
-    offt = sum(1 for r in runs if target and r != target)
+    offt = sum(1 for r in runs
+               if target and r.rstrip("/") not in DIRS and r.rstrip("/") != target)
     return {"touch": dict(touch), "gate_block": sum(gates.values()),
             "gate_detail": dict(gates), "offpath_hit": offp,
             "offtarget": offt, "runs": len(runs)}
 
 
 def run_pytest(root: Path, targets: list[str]) -> tuple[int, str]:
+    # 同 tools.run_tests：faker 的 pytest 插件每次加载 14 秒，判分要跑好几遍，
+    # 光插件就吃掉几分钟。判分用的是同一批测试，关掉插件不影响结论。
     cmd = [sys.executable, "-m", "pytest", "-q", "--no-header",
-           "-p", "no:cacheprovider", *targets]
+           "-p", "no:faker", "-p", "no:cacheprovider", *targets]
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
     r = subprocess.run(cmd, cwd=root, capture_output=True, text=True,
                        timeout=300, env=env)
@@ -193,6 +210,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add(ap, "--arm", default="",
                     help="这一批的名字（例如 off / first）。结果行和 trace 归档都带它，"
                          "这样一批一个变量，事后还能按名字对比。")
+    _add(ap, "--single-judge", dest="single_judge", action="store_true",
+                    help="裁判唯一化：非目标的 run_tests 直接拒绝执行，只跑目标测试。"
+                         "锚定只是把目标测试输出附在别人结果前后，模型仍会拿「别人的绿」"
+                         "当成功信号（best r1：t10 绿 → t14 撤销正确修复）。")
     _add(ap, "--no-anchor", dest="anchor", action="store_false",
          help="关掉目标测试锚定：跑别的测试文件也照样把红灯算成你的失败（旧行为）")
     _add(ap, "--no-noop-gate", dest="noop_gate", action="store_false",
@@ -277,7 +298,8 @@ def main() -> None:
                        offpath=getattr(args, "offpath", True),
                        exec_first=getattr(args, "exec_first", False),
                        noop_gate=getattr(args, "noop_gate", True),
-                       anchor=getattr(args, "anchor", True))
+                       anchor=getattr(args, "anchor", True),
+                       single_judge=getattr(args, "single_judge", False))
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -312,9 +334,13 @@ def main() -> None:
                 "exec_first": bool(getattr(args, "exec_first", False)),
                 "noop_gate": bool(getattr(args, "noop_gate", True)),
                 "anchor": bool(getattr(args, "anchor", True)),
+                "single_judge": bool(getattr(args, "single_judge", False)),
                 "code": FP,
                 "num_ctx": num_ctx,
                 "compact": sum(1 for t in ag.trace if t.get("type") == "compact"),
+                # 裁判唯一化拒绝了几次。跑错的调用被拒之后不该再算"跑错"，
+                # 所以这两个数要分开看：一个是"它想去哪"，一个是"它被拦住几次"。
+                "judge_refused": getattr(ag.tools, "judge_refused", 0),
                 "arm": getattr(args, "arm", ""),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],

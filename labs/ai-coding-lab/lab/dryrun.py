@@ -94,6 +94,17 @@ SCRIPT3 = [
 ]
 
 
+# 幕五：裁判唯一化。第一手就是跑别人的测试（best r1 t10 那个"别人的绿"的来源），
+# 必须被拒绝且**没有真的跑**；然后改对那一行、跑裁判 → 绿。
+SCRIPT5 = [
+    turn("read_file", path="money.py"),
+    turn("run_tests", path="tests/test_money_round.py"),
+    turn("edit_file", **EDIT_REAL),
+    turn("run_tests", path="tests/test_report.py"),
+    "<final>done</final>",
+]
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="dryrun_"))
     proj = tmp / "proj"
@@ -106,7 +117,7 @@ def main() -> int:
     fails: list[str] = []
 
     def run(name: str, script: list[str], extra: list[str], want_pass: bool,
-            want_noop_blocks: str = ">=1") -> None:
+            want_noop_blocks: str = ">=1", want_judge: int = -1) -> None:
         cmd = [sys.executable, str(proj / "_dry.py"), json.dumps(script),
                "--task", "t6_report", "--runs", "1", "--arm", name] + extra
         print(f"\n=== 幕 {name}：{' '.join(extra) or '（默认配置）'}")
@@ -136,6 +147,11 @@ def main() -> int:
             txt = (proj / "traces" / f"t6_report__replay__r0.json").read_text()
             if "这个调用被拦下、没有执行" in txt:
                 fails.append("replay 幕：撤销之后重做同一处改动被拦下了（旧账没作废）")
+        if want_judge >= 0:
+            got = row.get("judge_refused", -1)
+            print(f"    裁判拒绝 {got} 次")
+            if got != want_judge:
+                fails.append(f"{name} 幕：裁判拒绝 {got} 次，要 {want_judge} 次")
         nb = (row.get("gate_detail") or {}).get("noop", 0)
         print(f"    空改被拦 {nb} 次")
         if want_noop_blocks == ">=1" and nb < 1:
@@ -149,6 +165,14 @@ def main() -> int:
     run("nonoop", SCRIPT2, ["--no-noop-gate"], want_pass=False, want_noop_blocks="==0")
     # 幕三：撤销后重做同一处改动，不许被"重复调用"闸拦掉
     run("replay", SCRIPT3, [], want_pass=True, want_noop_blocks="==0")
+
+    # 幕五：裁判唯一化 —— 跑别人的测试被拒（且没跑），改对后跑裁判变绿
+    run("judge", SCRIPT5, ["--single-judge"], want_pass=True,
+        want_noop_blocks="==0", want_judge=1)
+    jt = (proj / "traces" / "t6_report__judge__r0.json").read_text() \
+        if (proj / "traces" / "t6_report__judge__r0.json").exists() else ""
+    if "没有执行 tests/test_money_round.py" not in jt:
+        fails.append("judge 幕：跑别人的测试没有被拒绝（拒绝文案没进轨迹）")
 
     # 幕四：整批演练 —— 两臂 × 每臂 2 局，落进同一个 results.jsonl。
     # 验的是"批量"才有的三件事：两臂共用一个指纹、行数对得上、归因表愿意出表。

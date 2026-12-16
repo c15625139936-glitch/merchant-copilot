@@ -92,7 +92,8 @@ def main() -> int:
 
     fails: list[str] = []
 
-    def run(name: str, script: list[str], extra: list[str], want_pass: bool) -> None:
+    def run(name: str, script: list[str], extra: list[str], want_pass: bool,
+            want_noop_blocks: str = ">=1") -> None:
         cmd = [sys.executable, str(proj / "_dry.py"), json.dumps(script),
                "--task", "t6_report", "--runs", "1", "--arm", name] + extra
         print(f"\n=== 幕 {name}：{' '.join(extra) or '（默认配置）'}")
@@ -116,10 +117,19 @@ def main() -> int:
         if not (proj / "traces" / f"t6_report__{name}__r0.json").exists():
             fails.append(f"{name} trace 没归档")
 
+        # 闸必须"拦过"，而且必须被数到。只验"测试变绿"是不够的：
+        # 2026-12-16 那批就是闸在拦、计数器却在报 0，表格把人往反方向带。
+        nb = (row.get("gate_detail") or {}).get("noop", 0)
+        print(f"    空改被拦 {nb} 次")
+        if want_noop_blocks == ">=1" and nb < 1:
+            fails.append(f"{name} 空改闸一次都没拦到（闸或计数有问题）")
+        if want_noop_blocks == "==0" and nb != 0:
+            fails.append(f"{name} 闸已关却拦了 {nb} 次（开关没生效）")
+
     # 幕一：闸开 → 空改动被拒、真改动生效、测试变绿
     run("best", SCRIPT, [], want_pass=True)
     # 幕二：闸关 → 空改动落地、测试仍红
-    run("nonoop", SCRIPT2, ["--no-noop-gate"], want_pass=False)
+    run("nonoop", SCRIPT2, ["--no-noop-gate"], want_pass=False, want_noop_blocks="==0")
 
     # 归因表能读到这两臂
     print("\n=== 归因表")

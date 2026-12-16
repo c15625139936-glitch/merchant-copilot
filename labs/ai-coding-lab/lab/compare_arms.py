@@ -32,6 +32,54 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     return max(0.0, (c - r) / d), min(1.0, (c + r) / d)
 
 
+def report(rows: list[dict], arms: list[str] | None = None) -> None:
+    """把结果行打成归因表。抽出来是为了让 rescan.py 能复用同一套口径 ——
+
+    表格口径只许有一处。上一次给它加"空改"这列时若两边各写一遍，
+    很快就会出现"同一个数在两个脚本里不一样"，然后没人再信这张表。
+    """
+
+    by = defaultdict(list)
+    for r in rows:
+        by[(r.get("task", "?"), r.get("arm") or "（早期批次）")].append(r)
+
+    order = {a: i for i, a in enumerate(arms or [])}
+    keys = sorted(by, key=lambda k: (k[0], order.get(k[1], 99), k[1]))
+
+    print(f"{'任务':<14}{'臂':<10}{'n':>3}{'通过':>6}{'区间':>13}"
+          f"{'轮数中位/最大':>14}{'fmt.py':>8}{'money':>7}{'闸拦':>6}{'│空改':>6}{'提醒':>6}")
+    print("-" * 102)
+    for k in keys:
+        g = by[k]
+        n = len(g)
+        ok = sum(1 for r in g if r["passed"])
+        lo, hi = wilson(ok, n)
+        turns = [r.get("turns", 0) for r in g]
+        med = st.median(turns) if turns else 0
+        mx = max(turns) if turns else 0
+        # 到过 fmt.py 的局数（不是次数）：只要那一局碰过一次就算到了
+        nf = sum(1 for r in g
+                 if any(x.endswith(":fmt.py") for x in (r.get("touch") or {})))
+        nmon = sum(1 for r in g
+                   if any(x.endswith(":money.py") for x in (r.get("touch") or {})))
+        gate = sum(r.get("gate_block", 0) for r in g)
+        noop = sum((r.get("gate_detail") or {}).get("noop", 0) for r in g)
+        offp = sum(r.get("offpath_hit", 0) for r in g)
+        print(f"{k[0]:<14}{k[1]:<10}{n:>3}{ok:>6}{f'{lo:.0%}-{hi:.0%}':>13}"
+              f"{f'{med:g} / {mx}':>14}{nf:>6}/{n}{nmon:>5}/{n}{gate:>6}{noop:>6}{offp:>6}")
+
+    # 电源混用时要单独说一句：轮数可以比，秒/轮不能比。
+    pset = {r.get("power") for k in keys for r in by[k]}
+    if len(pset) > 1:
+        print(f"\n⚠ 这批里混了电源状态 {sorted(pset)}：轮数仍可比，秒/轮不可比。")
+
+    print("\n读法（按这个顺序看，别从通过率开始）：")
+    print("  1. 闸拦 / 提醒 为 0 → 这条干预根本没被触发，它不可能有效果，先修触发条件。")
+    print("     （空改=语义空改动闸，读后=读后改闸；动手前确认那个 0 不是计数器看不见它）")
+    print("  2. 轮数中位没有变化 → 信号没进入决策。这与通过率无关，先看这一列。")
+    print("  3. 通过率差异要压在 95% 区间上看；n=10 时 10% 和 20% 是同义词。")
+
+
 def main() -> int:
     tasks = [a for a in sys.argv[1:] if not a.startswith("-")]
     arms = None
@@ -55,43 +103,7 @@ def main() -> int:
     if arms:
         rows = [r for r in rows if (r.get("arm") or "default") in arms]
 
-    by = defaultdict(list)
-    for r in rows:
-        by[(r.get("task", "?"), r.get("arm") or "（早期批次）")].append(r)
-
-    order = {a: i for i, a in enumerate(arms or [])}
-    keys = sorted(by, key=lambda k: (k[0], order.get(k[1], 99), k[1]))
-
-    print(f"{'任务':<14}{'臂':<10}{'n':>3}{'通过':>6}{'区间':>13}"
-          f"{'轮数中位/最大':>14}{'fmt.py':>8}{'money':>7}{'闸拦':>6}{'提醒':>6}")
-    print("-" * 96)
-    for k in keys:
-        g = by[k]
-        n = len(g)
-        ok = sum(1 for r in g if r["passed"])
-        lo, hi = wilson(ok, n)
-        turns = [r.get("turns", 0) for r in g]
-        med = st.median(turns) if turns else 0
-        mx = max(turns) if turns else 0
-        # 到过 fmt.py 的局数（不是次数）：只要那一局碰过一次就算到了
-        nf = sum(1 for r in g
-                 if any(p.endswith(":fmt.py") for p in (r.get("touch") or {})))
-        nmon = sum(1 for r in g
-                   if any(p.endswith(":money.py") for p in (r.get("touch") or {})))
-        gate = sum(r.get("gate_block", 0) for r in g)
-        offp = sum(r.get("offpath_hit", 0) for r in g)
-        print(f"{k[0]:<14}{k[1]:<10}{n:>3}{ok:>6}{f'{lo:.0%}-{hi:.0%}':>13}"
-              f"{f'{med:g} / {mx}':>14}{nf:>6}/{n}{nmon:>5}/{n}{gate:>6}{offp:>6}")
-
-    # 电源混用时要单独说一句：轮数可以比，秒/轮不能比。
-    pset = {r.get("power") for k in keys for r in by[k]}
-    if len(pset) > 1:
-        print(f"\n⚠ 这批里混了电源状态 {sorted(pset)}：轮数仍可比，秒/轮不可比。")
-
-    print("\n读法（按这个顺序看，别从通过率开始）：")
-    print("  1. 闸拦 / 提醒 为 0 → 这条干预根本没被触发，它不可能有效果，先修触发条件。")
-    print("  2. 轮数中位没有变化 → 信号没进入决策。这与通过率无关，先看这一列。")
-    print("  3. 通过率差异要压在 95% 区间上看；n=10 时 10% 和 20% 是同义词。")
+    report(rows, arms)
     return 0
 
 

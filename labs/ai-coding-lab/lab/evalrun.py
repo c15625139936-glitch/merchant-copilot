@@ -22,6 +22,19 @@ RESULTS = HERE.parent / "results.jsonl"
 ARCHIVE = HERE.parent / "traces"
 
 
+# 每道闸的拒绝文案里挑一个**只属于它**的短语。计数器靠这个认闸。
+#
+# 2026-12-16 教训：这个函数原来只数读后改闸的「你还没看过」，
+# 于是语义空改动闸拦了多少次、根本无处可读 —— 归因表上那个 0
+# 不是"闸没触发"，是"计数器天生看不见它"。一条永远读到 0 的列
+# 和一条永远显示 ok 的检查一样危险：它会让人得出反向结论。
+GATE_MARKS = {
+    "noop": "只动了引号或空白",
+    "emptyop": "old 和 new 完全一样",
+    "read": "你还没看过",
+}
+
+
 def _trace_stats(trace: list[dict]) -> dict:
     """从轨迹里直接算三个诊断量，不用事后拿脚本去 grep 转义引号。
 
@@ -33,7 +46,8 @@ def _trace_stats(trace: list[dict]) -> dict:
     import collections
     import re
     touch = collections.Counter()
-    gate, offp = 0, 0
+    gates = collections.Counter()
+    offp = 0
     for t in trace:
         txt = t.get("text", "")
         if t.get("type") == "assistant":
@@ -42,9 +56,11 @@ def _trace_stats(trace: list[dict]) -> dict:
             if nm and pm:
                 touch[f"{nm.group(1)}:{pm.group(1)}"] += 1
         else:
-            gate += txt.count("你还没看过")
+            for k, mark in GATE_MARKS.items():
+                gates[k] += txt.count(mark)
             offp += txt.count("不在这次失败的执行路径里")
-    return {"touch": dict(touch), "gate_block": gate, "offpath_hit": offp}
+    return {"touch": dict(touch), "gate_block": sum(gates.values()),
+            "gate_detail": dict(gates), "offpath_hit": offp}
 
 
 def run_pytest(root: Path, targets: list[str]) -> tuple[int, str]:

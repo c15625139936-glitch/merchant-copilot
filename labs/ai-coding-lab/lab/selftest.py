@@ -142,6 +142,34 @@ def _help_percent() -> None:
                      + "\n  → 用 _add(ap, ...) 注册，或把 % 写成 %%")
 
 
+def _gate_counting() -> None:
+    """计数器必须真的能数到每一道闸。
+
+    2026-12-16 那批 `nonoop,best` 的归因表上"闸拦"两行都是 0，读法第 1 条
+    会让人判"干预没触发"。真相是 `_trace_stats` 只认识读后改闸的文案，
+    语义空改动闸拦了多少次它根本看不见。**一条恒为 0 的列比没有列更坏**，
+    所以这里直接喂三个假 observation，断言每一道闸都被数到。
+    """
+    from evalrun import GATE_MARKS, _trace_stats
+    marks = {
+        "noop": "ERROR: 这次改动只动了引号或空白，**行为不会有任何变化**",
+        "emptyop": "ERROR: old 和 new 完全一样，这是空操作——文件不会有任何变化",
+        "read": "ERROR: 你还没看过 fmt.py 现在长什么样，不许直接 edit_file。",
+        "offpath": "（你改的文件不在这次失败的执行路径里）",
+    }
+    assert set(GATE_MARKS) == {"noop", "emptyop", "read"}, GATE_MARKS
+    trace = []
+    for i, (k, txt) in enumerate(marks.items(), 1):
+        trace.append({"turn": i, "type": "assistant",
+                      "text": '{"name": "edit_file", "args": {"path": "fmt.py"}}'})
+        trace.append({"turn": i, "type": "observation", "text": txt})
+    st = _trace_stats(trace)
+    assert st["gate_detail"] == {"noop": 1, "emptyop": 1, "read": 1}, st
+    assert st["gate_block"] == 3, st
+    assert st["offpath_hit"] == 1, st
+    assert st["touch"] == {"edit_file:fmt.py": 4}, st
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -152,6 +180,7 @@ def main() -> int:
         ("失败摘要含执行路径且在前、哨兵已删", _digest_has_exec_path),
         ("任务清单与测试文件对得上", _tasks_spec),
         ("所有 help 无裸 %（3.15 注册期不崩）", _help_percent),
+        ("每道闸都真的被数到（不是恒为 0 的列）", _gate_counting),
     ):
         check(name, fn)
     print()

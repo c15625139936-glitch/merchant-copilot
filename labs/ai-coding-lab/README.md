@@ -21,6 +21,7 @@ ai-coding-lab/
 │   ├── inspect_edits.py    # 纯读归档：看它在某个文件上提交的 old/new 到底写了什么
 │   ├── selftest.py         # 推送前自检（7 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
 │   ├── dryrun.py           # 离线演练：假模型跑完整链路，验判分/归档/归因表，不花一分钟
+│   ├── rescan.py           # 只读归档重算归因表：读数可疑时不重跑，对着 trace 复核
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
 │   └── tasks.json          # 4 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
@@ -47,6 +48,10 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
 - **② 演练** 用假模型（monkeypatch `Agent.chat`）在临时副本里跑两幕：`best` 该 PASS、
   `nonoop` 该 FAIL，顺带验归因表与 `inspect_edits` 读得出归档。**模型一行没调**，
   但判分、闸、执行路径、`traces/` 归档全走了一遍真代码。
+- **读数可疑时先 `rescan`，不要重跑**：
+  `.venv/bin/python lab/rescan.py --task t6_report`。它只读 `traces/` 与
+  `results.jsonl`，用同一套口径重算，几秒出表。**trace 是原始证据，
+  results.jsonl 是当时的解读；两者打架时以 trace 为准。**
 - **③/④ `arms.py` 自带预检**：先跑 ①、再 GET `{base_url}/models` 确认模型在、
   查磁盘、查电源（电池下耗时 ×3 会提示）。预检不过就 `exit 2` 且**一次模型都没调**。
   另有硬闸：拿不到任何基线绿文件 ⇒ `pass_to_pass` 是空判定 ⇒ 判分不可信，直接不跑。

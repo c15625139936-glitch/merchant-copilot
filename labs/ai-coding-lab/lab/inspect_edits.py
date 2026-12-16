@@ -64,12 +64,21 @@ def main() -> int:
     ap.add_argument("--path", default="fmt.py")
     ap.add_argument("--width", type=int, default=58)
     ap.add_argument("--full", action="store_true", help="打印 old/new 全文")
+    ap.add_argument("--run", type=int, default=None,
+                    help="只看某一局（rN）。默认全部——写这条是因为我给别人下过 --run 却根本不存在")
+    ap.add_argument("--path-any", action="store_true",
+                    help="不按文件过滤，把该局所有工具调用按顺序打出来（查'它到底做了什么'）")
     args = ap.parse_args()
 
     files = sorted(ARCHIVE.glob(f"{args.task}__{args.arm}__r*.json"))
     if not files:
         print(f"{ARCHIVE} 里没有 {args.task}__{args.arm}__r*.json")
         return 1
+    if args.run is not None:
+        files = [f for f in files if f.name.endswith(f"__r{args.run}.json")]
+        if not files:
+            print(f"没有 r{args.run}")
+            return 1
     outs = _outcomes()
     w = 10 ** 9 if args.full else args.width
 
@@ -78,7 +87,8 @@ def main() -> int:
         ok = outs.get((args.task, args.arm, run))
         trace = json.loads(f.read_text())
         calls = _calls(trace)
-        touched = [c for c in calls if c[2].get("path", "").endswith(args.path)]
+        touched = calls if args.path_any else [
+            c for c in calls if c[2].get("path", "").endswith(args.path)]
         mark = "PASS" if ok else "FAIL"
         print(f"\n=== r{run}  {mark}  轮数={len([t for t in trace if t.get('type')=='assistant'])}"
               f"  碰 {args.path} ×{len(touched)}")

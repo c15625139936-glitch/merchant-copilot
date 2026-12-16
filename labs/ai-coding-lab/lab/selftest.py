@@ -388,6 +388,16 @@ def _probe_context_scan() -> None:
     assert r["compact_turn"] == 9 and r["real_compact"] == 1, r
 
 
+def _inspect_edits_has_run() -> None:
+    """读数器必须支持 --run：我给用户下过这条命令，它当时根本不存在。"""
+    import subprocess
+    h = subprocess.run([sys.executable, "lab/inspect_edits.py", "--help"],
+                       capture_output=True, text=True)
+    assert h.returncode == 0, h.stderr
+    assert "--run" in h.stdout, "inspect_edits 少了 --run"
+    assert "--path-any" in h.stdout, "inspect_edits 少了 --path-any"
+
+
 def _compact_budget_from_num_ctx() -> None:
     """压缩预算必须由 num_ctx 推导，且压缩发生时真的在轨迹里留一条事件。
 
@@ -436,6 +446,7 @@ def main() -> int:
         ("P2 读数器真的数出振荡/套娃/改空（不是恒 0）", _probe_loops_counts),
         ("上下文读数器算对越线轮/压缩轮（字符 vs token）", _probe_context_scan),
         ("压缩预算由 num_ctx 推导且真会触发", _compact_budget_from_num_ctx),
+        ("读数器真的支持 --run（下过的命令必须存在）", _inspect_edits_has_run),
     ):
         check(name, fn)
     print()

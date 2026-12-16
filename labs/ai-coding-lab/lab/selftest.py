@@ -437,6 +437,19 @@ def _probe_red_sees_rename() -> None:
     st3 = probe_red._scan(tr3, hit=fix_old)
     assert st3["back"] == 1, st3          # 第二次正好是第一次的反向
     assert st3["hit"] == 1, st3           # 只有第一次的 old 含这段代码
+
+    # 同构代码在两处时，命中必须按文件拆开数（否则 fmt 第 7 行和 money 第 8 行混成一个数）
+    tr4 = [
+        {"turn": 1, "type": "assistant", "text": tool(
+            "edit_file", path="fmt.py", old=fix_old, new=fix_new)},
+        {"turn": 1, "type": "observation", "text": "ok"},
+        {"turn": 2, "type": "assistant", "text": tool(
+            "edit_file", path="money.py", old=fix_old, new=fix_new)},
+        {"turn": 2, "type": "observation", "text": "ok"},
+    ]
+    st4 = probe_red._scan(tr4, hit=fix_old)
+    assert st4["hit"] == 2, st4
+    assert st4["hit_by"] == {"fmt.py": 1, "money.py": 1}, st4
     h = __import__("subprocess").run(
         [__import__("sys").executable, "lab/probe_red.py", "--help"],
         capture_output=True, text=True)

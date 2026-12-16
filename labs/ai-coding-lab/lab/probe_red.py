@@ -97,6 +97,7 @@ def _scan(trace: list[dict], hit: str = "") -> dict:
             "first_action": None}
     seen: set[tuple[str, str, str]] = set()   # (文件, old, new) 精确对账
     stat["hit"] = 0            # 有多少次编辑的 old 里含 --hit 那段代码
+    stat["hit_by"] = {}        # 按文件拆开：同构的两处必须分开才数得清
     for turn in sorted(set(calls) | set(obs)):
         for name, a in calls.get(turn, []):
             if name == "read_file":
@@ -119,11 +120,13 @@ def _scan(trace: list[dict], hit: str = "") -> dict:
                     first = txt.strip().splitlines()[0][:70] if txt.strip() else "（空）"
                     lines.append(f"t{turn:<2} 跑测 {a.get('path') or 'tests'}  → 无结论：{first}")
                     continue
+                anchored = "不是本任务的目标测试" in txt
                 m = FAILED.search(txt)
                 ok = PASSED.search(txt)
                 tag = (f"红 {m.group(1)} failed" if last == "red"
                        else f"绿 {ok.group(1) if ok else '?'} passed")
-                lines.append(f"t{turn:<2} 跑测 {a.get('path') or 'tests'}  → {tag}")
+                lines.append(f"t{turn:<2} 跑测 {a.get('path') or 'tests'}  → {tag}"
+                             + ("  [带锚定提醒]" if anchored else "  [无锚定]"))
                 continue
             if name not in EDIT_TOOLS and name != "undo_edit":
                 continue
@@ -139,6 +142,8 @@ def _scan(trace: list[dict], hit: str = "") -> dict:
                 seen.add((pth, o, n))
             if hit and name in EDIT_TOOLS and hit in str(a.get("old", "")):
                 stat["hit"] += 1
+                f = Path(a.get("path") or "?").name
+                stat["hit_by"][f] = stat["hit_by"].get(f, 0) + 1
             # undo 本身不看红绿，但"红着的时候撤销"值得单独算（撤绿那条教训）
             if last == "red":
                 stat["red_edits"] += 1
@@ -264,8 +269,13 @@ def main() -> int:
     k = sum(v for a, v in first.items() if a != "无红后动作")
     if args.hit:
         n = sum(1 for *_, st, _ok in rows if st["hit"])
+        import collections as _c
+        by = _c.Counter()
+        for *_, st, _ok in rows:
+            by.update(st.get("hit_by", {}))
         print(f"  命中「{args.hit}」的局：{n}/{len(rows)}，"
               f"合计 {sum(st['hit'] for *_, st, _ok in rows)} 次编辑")
+        print("  按文件：" + "，".join(f"{k} {v} 次" for k, v in by.most_common()))
     print("  红后第一个动作：" + "  ".join(
         f"{a} {v}（{v / k:.0%}）" if k else f"{a} {v}"
         for a, v in first.most_common()))

@@ -125,11 +125,12 @@ def main():
         cli_version = subprocess.run([shutil.which("mysql"), "--version"],
                                      capture_output=True, text=True).stdout.strip()
     plain_rejected, plain_flag, plain_rc, plain_out = False, "", None, ""
-    denied_2061 = denied_3159 = False
+    denied_2061 = denied_1045 = False
     attempts = []
-    # 两步分开测，才能看出是「客户端不给连」还是「服务端不让连」：
-    #   A 只关 TLS            → caching_sha2_password 在客户端就报 2061
-    #   B 关 TLS + 允许公钥交换 → 认证能走下去，才轮到服务端 REQUIRE SSL 报 3159
+    # 三步分开测，才能看清「谁在哪一层拒绝」：
+    #   A 只关 TLS             → caching_sha2_password 在客户端报 2061，请求没发到服务端
+    #   B 关 TLS + 允许公钥交换 → 认证走 RSA 到了服务端，账号级 REQUIRE SSL 按 1045 拒绝
+    #   C 全局 require_secure_transport=ON → 才轮到 3159
     for flags in (["--ssl-mode=DISABLED"], ["--ssl-mode=DISABLED", "--get-server-public-key"]):
         r = run_cli(args, "app_ssl", "App_ssl#2026", "SELECT COUNT(*) FROM orders", flags)
         if r is None:
@@ -141,17 +142,34 @@ def main():
         plain_flag, plain_rc, plain_out = " ".join(flags), rc, out
         if "2061" in out or "requires secure connection" in low:
             denied_2061 = True
-        if "3159" in out or "secure transport are prohibited" in low:
-            denied_3159 = True
-        if denied_3159:
-            break
-    plain_rejected = denied_3159
+        if "1045" in out and "access denied" in low:
+            denied_1045 = True
+    plain_rejected = denied_1045
+
+    # C 全局闸：临时打开，明文应被 3159 拦；本脚本自己的 root 连接是加密的，不受影响
+    denied_3159 = False
+    if denied_1045:
+        try:
+            with root.cursor() as cur:
+                cur.execute("SET GLOBAL require_secure_transport=ON")
+            r = run_cli(args, "app_ssl", "App_ssl#2026", "SELECT 1",
+                        ["--ssl-mode=DISABLED", "--get-server-public-key"])
+            if r:
+                rc, out = r
+                attempts.append(("全局 require_secure_transport=ON", rc, out))
+                low = out.lower()
+                denied_3159 = ("3159" in out or "secure transport are prohibited" in low)
+        finally:
+            with root.cursor() as cur:
+                cur.execute(f"SET GLOBAL require_secure_transport={require_secure or 'OFF'}")
+
     print(f"  客户端：{cli_version or '未找到 mysql'}")
     for flag, rc, out in attempts:
         msg = " ".join(out.split())[:110]
         print(f"    试 {flag} → rc={rc}　{msg}")
-    print(f"  强制明文：客户端层拦截 2061 = {'是' if denied_2061 else '否'}；"
-          f"服务端层拦截 3159 = {'是' if denied_3159 else '否'}")
+    print(f"  强制明文：客户端层 2061 = {'是' if denied_2061 else '否'}；"
+          f"账号级 1045 = {'是' if denied_1045 else '否'}；"
+          f"全局级 3159 = {'是' if denied_3159 else '否'}")
 
     # 2) 带 CA：pymysql 显式加载服务端 CA
     tls_ok, tls_err, cipher, version = False, "", "", ""
@@ -217,12 +235,12 @@ def main():
     root.close()
 
     # ---------------- 报告 ----------------
-    checks = int(denied_2061) + int(denied_3159) + int(tls_ok)
+    checks = int(denied_2061) + int(denied_1045) + int(denied_3159) + int(tls_ok)
     lines = [
         "# 加密与审计 · 本地实测", "",
         f"- 实例：`{args.host}:{args.port}`　库 `{args.db}`",
         f"- 实测时间：{time.strftime('%Y-%m-%d %H:%M')}　耗时 {int(time.time() - t0)} 秒",
-        f"- 结果：加密三条判据 **{checks}/3 通过**", "",
+        f"- 结果：加密四条判据 **{checks}/4 通过**", "",
         "## 一、传输加密（TLS）", "",
         "| 项 | 值 |", "| --- | --- |",
         f"| `have_ssl` | `{have_ssl}`（**MySQL 8.4 已移除该变量**，8.0.26 起弃用；判可用性看 `ssl_ca`） |",
@@ -234,20 +252,22 @@ def main():
         f"| 服务端记录的加密要求 | `ssl_type='{ssl_type}'`（`ANY` = REQUIRE SSL 已生效） |",
         "", "| 账号 `app_ssl`（REQUIRE SSL）的连接方式 | 结果 |",
         "| --- | --- |",
-        f"| 明文 `--ssl-mode=DISABLED` | {'**客户端拦下 2061**' if denied_2061 else '未按预期报错'}（caching_sha2_password 要求安全通道） |",
-        f"| 明文 + `--get-server-public-key` | {'**服务端拦下 3159**' if denied_3159 else '未按预期报错'}（REQUIRE SSL 生效） |",
+        f"| 明文 `--ssl-mode=DISABLED` | {'**客户端拦下 2061**' if denied_2061 else '未按预期报错'}（caching_sha2_password 要求安全通道，请求未到服务端） |",
+        f"| 明文 + `--get-server-public-key` | {'**账号级拦下 1045**' if denied_1045 else '未按预期报错'}（REQUIRE SSL 生效，但报的是“认证失败”） |",
+        f"| 明文 + 全局 `require_secure_transport=ON` | {'**全局级拦下 3159**' if denied_3159 else '未按预期报错'}（这个码只属于全局开关） |",
         f"| pymysql 显式带 CA | {'**通过**，套件 ' + cipher if tls_ok else '失败 ' + tls_err} |",
         "", f"协商到的 TLS 版本：`{version or '—'}`", "",
         "四条要点：", "",
-        "1. **明文被拒有两道闸，报错码不同、含义完全不同**：`2061` 是客户端层的——"
-        "`caching_sha2_password` 认证必须先有安全通道（TLS 或 RSA 公钥交换），关掉 TLS 后客户端自己就不干了，"
-        "request 根本没发到服务端；加 `--get-server-public-key` 让它走 RSA，认证通过后才轮到服务端 "
-        "`REQUIRE SSL` 报 `3159 Connections using insecure transport are prohibited`。"
-        "**排查时说“连不上”之前，先分清是哪一层拒的**。",
+        "1. **同一个“明文被拒”，有三个不同错误码，指向三层不同的闸**："
+        "`2061` 是客户端层的（`caching_sha2_password` 必须先有安全通道，请求压根没发出去）；"
+        "`1045 Access denied` 是账号级的（服务端按“认证失败”统一回，**故意不告诉你“是因为没加密”**，避免泄露账号策略）；"
+        "`3159 Connections using insecure transport are prohibited` 只属于全局 `require_secure_transport`。"
+        "**排查“连不上”之前，先分清卡在哪一层**——这次实测里，`--get-server-public-key` 那步拿到的就是 1045 而不是 3159。",
         "2. MySQL 8 初始化时会**自动生成自签证书**（datadir 里的 `ca.pem` / `server-cert.pem`），"
         "所以“开 SSL”在自建环境里几乎是零成本的；云上则要下载控制台签发的 CA。",
-        "3. **强制加密有两层开关**：全局 `require_secure_transport=ON` 要求所有连接加密（一刀切，容易打断老应用），"
-        "账号级 `REQUIRE SSL` 只卡某个账号（推荐，可灰度）。生产上先给应用账号加 REQUIRE SSL，观察一段时间再考虑全局。",
+        "3. **强制加密有两层开关**：全局 `require_secure_transport=ON` 要求所有连接加密（一刀切，容易打断老应用，报 3159），"
+        "账号级 `REQUIRE SSL` 只卡某个账号（推荐，可灰度，但拒绝时只报 1045）。"
+        "**1045 的坑在于它会伪装成“密码错了”**：应用改完密码还连不上，多半是这账号被要求了 SSL。生产上先给应用账号加 REQUIRE SSL，观察一段时间再考虑全局。",
         "4. 自签证书的 CN 是 `MySQL_Server_..._Auto_Generated_...`，**主机名校验必然失败**，客户端要么关 `check_hostname`，"
         "要么用带正确 SAN 的证书。云上那份 CA 签发的证书能正常校验——这就是“自签只适合内网/测试”的具体原因。", "",
         f"> 客户端：`{cli_version or '—'}`。三个 8.x 的坑记一下：`have_ssl` 在 8.4 已移除（跟 `SHOW MASTER STATUS` 同类）；"
@@ -300,7 +320,7 @@ def main():
     with open(args.out, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     print(f"报告已写：{args.out}")
-    if checks != 3:
+    if checks != 4:
         sys.exit(1)
 
 

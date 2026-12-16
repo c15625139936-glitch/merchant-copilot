@@ -323,6 +323,43 @@ def _stale_runs_block_batch() -> None:
         assert arms.stale_runs(["t"], "a", 10, Path(d) / "nope") == []
 
 
+def _probe_loops_counts() -> None:
+    """P2 读数器必须真的数出振荡 / 套娃 / 改空，且读不懂的归档要跳过而不是崩。
+
+    这个项目里"仪器恒为 0"出过三次事故（闸拦列、selftest 第 7 项、混版本 exit 0）。
+    新仪器一进来就必须先证明它在**已知答案的输入**上给出非零。
+    """
+    import json
+    import tempfile
+    from pathlib import Path
+    import probe_loops
+
+    def a(turn, name, **args):
+        return {"turn": turn, "type": "assistant",
+                "text": "<tool>" + json.dumps({"name": name, "args": args}) + "</tool>"}
+
+    q = "d.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)"
+    exec_txt = "执行路径（这次运行真正跑过的文件，数字是进入次数）：\n    report.py×15、fmt.py×11\n"
+    with tempfile.TemporaryDirectory() as d:
+        d = Path(d)
+        (d / "t__best__r0.json").write_text(json.dumps([
+            a(1, "read_file", path="money.py"),
+            a(2, "edit_file", path="money.py", old=q, new=q.replace("HALF_UP", "HALF_EVEN")),
+            a(3, "run_tests", path="tests/test_report.py"),
+            {"turn": 3, "type": "observation", "text": exec_txt},
+            a(4, "edit_file", path="money.py", old=q.replace("HALF_UP", "HALF_EVEN"), new=q),
+            a(5, "edit_file", path="money.py", old=q, new=q + ".quantize(Decimal('0.01'))"),
+            a(6, "undo_edit", path="money.py"),
+        ]))
+        (d / "t__best__r1.json").write_text(json.dumps({"steps": []}))      # 旧格式
+        st = probe_loops._stats(json.loads((d / "t__best__r0.json").read_text()))
+    assert st["oscill"] == 1, st        # A→B→A 只算一次
+    assert st["nest"] == 1, st          # 调用链加长一次
+    assert st["undo"] == 1, st
+    assert st["blind"] == 1, st         # 只改了 money.py，而执行路径只有 report/fmt
+    assert probe_loops._stats([])["blind"] is None, "没有任何执行路径时必须记 n/a，不许记 0"
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -340,6 +377,7 @@ def main() -> int:
         ("同一臂混版本时不替代出表", _mixed_version_guard),
         ("臂写盘失败时整批中止（不再跑后面的臂）", _disk_full_aborts_batch),
         ("历史旧轮次会让归因表拒表，开跑前先拦", _stale_runs_block_batch),
+        ("P2 读数器真的数出振荡/套娃/改空（不是恒 0）", _probe_loops_counts),
     ):
         check(name, fn)
     print()

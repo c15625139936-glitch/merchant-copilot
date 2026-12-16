@@ -22,6 +22,7 @@ ai-coding-lab/
 │   ├── selftest.py         # 推送前自检（14 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
 │   ├── dryrun.py           # 离线演练四幕：假模型跑完整链路 + 整批两臂×2 局，不花一分钟
 │   ├── rescan.py           # 只读归档重算归因表：读数可疑时不重跑，对着 trace 复核
+│   ├── probe_loops.py      # P2 读数器：从归档里量打转（振荡/套娃/改在不会被执行的文件上）
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
 │   └── tasks.json          # 4 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
@@ -66,6 +67,11 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
   `arms.py` 开跑前查这一条，命中就 `exit 2` 并给出该抬到多少轮次——**0 秒损失**。
 - **版本指纹**：每行结果带 `code`（`lab/*.py` 内容哈希）。同一臂出现两个指纹就**拒绝出表**，
   无指纹的行算旧版。要强行看加 `--allow-mixed`。
+- **P2 的第一个动作是 `probe_loops`，不是再跑一轮**：
+  `python lab/probe_loops.py --task t6_report`。只读 `traces/`，几十秒出表，
+  不需要模型。它数三件事：振荡（A→B→A，把刚才的修改改了回来）、套娃（调用链一层层加长）、
+  改空（编辑过的文件从没出现在任何一次运行的真实执行路径里）。
+  **`改空` 记 `n/a` 而不是 0**：这局没有任何执行路径可对账时无从判断，不许当零。
 - **读数可疑时先 `rescan`，不要重跑**：
   `.venv/bin/python lab/rescan.py --task t6_report`。它只读 `traces/` 与
   `results.jsonl`，用同一套口径重算，几秒出表。**trace 是原始证据，

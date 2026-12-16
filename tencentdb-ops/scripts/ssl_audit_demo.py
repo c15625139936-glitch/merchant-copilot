@@ -9,27 +9,33 @@
 它做两件事：
 
   1. 强制加密：建一个 `REQUIRE SSL` 的账号，然后
-     - 不用 TLS 连（模拟老代码 / 忘了配证书）→ 期望被拒（3159）
-     - 带 CA 连 → 通过，并读出实际协商的加密套件
-     注意：MySQL 8 初始化时会自动生成一套自签证书（datadir 里的 ca.pem / server-cert.pem），
-     所以不需要改任何配置就能做这个实验；生产上换成控制台下载的 CA 即可。
+     - 用 mysql 客户端强制明文（--ssl-mode=DISABLED）→ 期望被拒（3159）
+     - 带 CA 连（pymysql ssl={'ca': ...}）→ 通过，并读出实际协商的加密套件
+     注意 1：MySQL 8 初始化时会自动生成一套自签证书（datadir 里的 ca.pem / server-cert.pem），
+             不需要改任何配置就能做这个实验；生产上换成控制台下载的 CA 即可。
+     注意 2：MySQL 8.4 **移除了 have_ssl / have_openssl 变量**（8.0.26 起弃用），
+             判断服务端有没有证书只能看 ssl_ca / ssl_cert 是否存在。
+     注意 3：多数客户端库默认就会协商 TLS，所以「明文被拒」这条必须用 mysql CLI 显式关掉 TLS，
+             用 pymysql 是测不出来的。
 
   2. 审计：临时打开 general_log（TABLE 输出），跑几条敏感操作，
      再从 mysql.general_log 里把「谁、什么时候、执行了什么」还原出来，
-     最后用它统计高频 SQL —— 这是 DBbrain「慢查询归因」的本地等价物。
+     最后用 performance_schema 统计高频/高扫描 SQL —— 这是 DBbrain「慢查询归因」的本地等价物。
 
-报告写到 assets/05b-加密与审计.md。general_log 用完立刻关掉。
+报告写到 assets/05b-加密与审计.md。general_log 用完立刻关掉并恢复原状。
 """
 
 from __future__ import annotations
 
 import argparse
 import os
+import shutil
+import subprocess
 import sys
 import time
 
 
-def conn_factory(host, port, user, password, db, ssl=None):
+def connect(host, port, user, password, db, ssl=None):
     import pymysql
     kw = dict(host=host, port=port, user=user, password=password, database=db,
               charset="utf8mb4", autocommit=True, connect_timeout=10)
@@ -42,6 +48,23 @@ def var(cur, name):
     cur.execute(f"SHOW VARIABLES LIKE '{name}'")
     row = cur.fetchone()
     return row[1] if row else None
+
+
+def status(cur, name):
+    cur.execute(f"SHOW STATUS LIKE '{name}'")
+    row = cur.fetchone()
+    return row[1] if row else None
+
+
+def run_cli(args, user, password, sql, extra):
+    """用 mysql 客户端跑一条语句，返回 (returncode, 输出)；没有客户端时返回 None。"""
+    mysql_bin = shutil.which("mysql")
+    if not mysql_bin:
+        return None
+    cmd = [mysql_bin, "-h", args.host, "-P", str(args.port), "-u", user,
+           f"-p{password}", "--connect-timeout=5", "-e", sql] + extra
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    return p.returncode, (p.stdout + p.stderr).strip()
 
 
 def main():
@@ -59,20 +82,22 @@ def main():
     except ImportError:
         sys.exit("缺 pymysql：pip install pymysql")
 
-    root = conn_factory(args.host, args.port, args.user, args.password, args.db)
+    root = connect(args.host, args.port, args.user, args.password, args.db)
     t0 = time.time()
 
     # ---------------- 一、传输加密 ----------------
     print("一、传输加密")
     with root.cursor() as cur:
-        have_ssl = var(cur, "have_ssl")
+        have_ssl = var(cur, "have_ssl")          # 8.4 已移除，预期为 None
         ssl_ca = var(cur, "ssl_ca")
+        ssl_cert = var(cur, "ssl_cert")
         require_secure = var(cur, "require_secure_transport")
-        cur.execute("SHOW STATUS LIKE 'Ssl_cipher'")
-        root_cipher = (cur.fetchone() or [None, ""])[1]
-        print(f"  have_ssl={have_ssl}　root 当前连接加密套件={root_cipher or '（未加密）'}")
-        if have_ssl != "YES" or not ssl_ca:
-            sys.exit("服务端没有可用证书（have_ssl != YES），无法做该实验")
+        root_cipher = status(cur, "Ssl_cipher") or ""
+        print(f"  have_ssl={have_ssl}（8.4 已移除，预期 None）")
+        print(f"  ssl_ca={ssl_ca}")
+        print(f"  root 当前连接加密套件={root_cipher or '（未加密）'}")
+        if not ssl_ca or not os.path.exists(ssl_ca):
+            sys.exit(f"服务端没有可用证书（ssl_ca={ssl_ca}），无法做该实验")
 
         cur.execute("DROP USER IF EXISTS 'app_ssl'@'127.0.0.1'")
         cur.execute("CREATE USER 'app_ssl'@'127.0.0.1' IDENTIFIED BY 'App_ssl#2026' REQUIRE SSL")
@@ -80,31 +105,27 @@ def main():
         cur.execute("FLUSH PRIVILEGES")
     print("  已建 REQUIRE SSL 账号 app_ssl")
 
-    # 1) 不带 TLS
-    plain_ok, plain_err, plain_code = False, "", None
-    try:
-        c = conn_factory(args.host, args.port, "app_ssl", "App_ssl#2026", args.db)
-        with c.cursor() as cur:
-            cur.execute("SELECT COUNT(*) FROM orders")
-            cur.fetchone()
-        plain_ok = True
-        c.close()
-    except pymysql.MySQLError as e:
-        plain_code, plain_err = e.args[0], str(e.args[1])[:90]
-    print(f"  明文连接：{'通过（不符合预期）' if plain_ok else f'被拒 {plain_code}'}")
+    # 1) 强制明文：必须用 CLI，客户端库默认会协商 TLS
+    plain_rejected, plain_rc, plain_out = False, None, ""
+    r = run_cli(args, "app_ssl", "App_ssl#2026", "SELECT COUNT(*) FROM orders",
+                ["--ssl-mode=DISABLED"])
+    if r is None:
+        plain_out = "（没找到 mysql 客户端，跳过该条）"
+    else:
+        plain_rc, plain_out = r
+        plain_rejected = plain_rc != 0 and ("3159" in plain_out or "secure transport" in plain_out.lower())
+    print(f"  强制明文（mysql --ssl-mode=DISABLED）：{'被拒 3159' if plain_rejected else '未按预期被拒'}")
 
-    # 2) 带 CA
+    # 2) 带 CA：pymysql 显式加载服务端 CA
     tls_ok, tls_err, cipher, version = False, "", "", ""
     try:
-        c = conn_factory(args.host, args.port, "app_ssl", "App_ssl#2026", args.db,
-                         ssl={"ca": ssl_ca, "check_hostname": False})
+        c = connect(args.host, args.port, "app_ssl", "App_ssl#2026", args.db,
+                    ssl={"ca": ssl_ca, "check_hostname": False})
         with c.cursor() as cur:
             cur.execute("SELECT COUNT(*) FROM orders")
             cur.fetchone()
-            cur.execute("SHOW STATUS LIKE 'Ssl_cipher'")
-            cipher = (cur.fetchone() or [None, ""])[1]
-            cur.execute("SHOW STATUS LIKE 'Ssl_version'")
-            version = (cur.fetchone() or [None, ""])[1]
+            cipher = status(cur, "Ssl_cipher") or ""
+            version = status(cur, "Ssl_version") or ""
         tls_ok = True
         c.close()
     except pymysql.MySQLError as e:
@@ -159,22 +180,23 @@ def main():
     root.close()
 
     # ---------------- 报告 ----------------
-    n_ok = (not plain_ok) + tls_ok
+    checks = int(plain_rejected) + int(tls_ok)
     lines = [
         "# 加密与审计 · 本地实测", "",
         f"- 实例：`{args.host}:{args.port}`　库 `{args.db}`",
         f"- 实测时间：{time.strftime('%Y-%m-%d %H:%M')}　耗时 {int(time.time() - t0)} 秒",
-        f"- 结果：加密两条判据 **{n_ok}/2 通过**", "",
+        f"- 结果：加密两条判据 **{checks}/2 通过**", "",
         "## 一、传输加密（TLS）", "",
         "| 项 | 值 |", "| --- | --- |",
-        f"| `have_ssl` | `{have_ssl}` |",
-        f"| 服务端 CA（自动生成） | `{ssl_ca}` |",
-        f"| `require_secure_transport` | `{require_secure}`（关：全局不强制，靠账号级 REQUIRE SSL 卡） |",
-        f"| root 自身连接的套件 | `{root_cipher or '未加密'}` |",
+        f"| `have_ssl` | `{have_ssl}`（**MySQL 8.4 已移除该变量**，8.0.26 起弃用；判可用性看 `ssl_ca`） |",
+        f"| `ssl_ca` | `{ssl_ca}` |",
+        f"| `ssl_cert` | `{ssl_cert}` |",
+        f"| `require_secure_transport` | `{require_secure}`（关＝全局不强制，靠账号级 REQUIRE SSL 卡） |",
+        f"| root 自身连接的套件 | `{root_cipher or '未加密'}` — **客户端库默认就会协商 TLS** |",
         "", "| 账号 `app_ssl`（REQUIRE SSL）的连接方式 | 结果 |",
         "| --- | --- |",
-        f"| 不带 TLS（老代码/忘配证书） | {'通过（异常）' if plain_ok else f'**被拒 {plain_code}**'} |",
-        f"| 带 CA（`ssl={{ca: ...}}`） | {'**通过**，套件 ' + cipher if tls_ok else '失败 ' + tls_err} |",
+        f"| 强制明文 `mysql --ssl-mode=DISABLED` | {'**被拒 3159**' if plain_rejected else '未按预期被拒'} |",
+        f"| pymysql 显式带 CA | {'**通过**，套件 ' + cipher if tls_ok else '失败 ' + tls_err} |",
         "", f"协商到的 TLS 版本：`{version or '—'}`", "",
         "三条要点：", "",
         "1. MySQL 8 初始化时会**自动生成自签证书**（datadir 里的 `ca.pem` / `server-cert.pem`），"
@@ -182,7 +204,10 @@ def main():
         "2. **强制加密有两层开关**：全局 `require_secure_transport=ON` 要求所有连接加密（一刀切，容易打断老应用），"
         "账号级 `REQUIRE SSL` 只卡某个账号（推荐，可灰度）。生产上先给应用账号加 REQUIRE SSL，观察一段时间再考虑全局。",
         "3. 自签证书的 CN 是 `MySQL_Server_..._Auto_Generated_...`，**主机名校验必然失败**，客户端要么关 `check_hostname`，"
-        "要么用带正确 SAN 的证书。云上那份 CA 签发的证书是可以正常校验的——这就是“自签只适合内网/测试”的具体原因。", "",
+        "要么用带正确 SAN 的证书。云上那份 CA 签发的证书能正常校验——这就是“自签只适合内网/测试”的具体原因。", "",
+        "> 两个 8.x 的坑记一下：`have_ssl` 在 8.4 已移除（跟 `SHOW MASTER STATUS` 同类）；"
+        "而「明文被拒」只能靠 CLI 的 `--ssl-mode=DISABLED` 验证，因为主流客户端库默认就协商 TLS，"
+        "用 Python 库测永远看到“已加密”。", "",
         "## 二、审计（谁在什么时候做了什么）", "",
         f"临时开启 `general_log`（`log_output=TABLE`）期间，`mysql.general_log` 共落 **{gl_lines:,}** 行。"
         "以下是最近 8 条（已滤掉审计自身的开关语句）：", "",
@@ -193,8 +218,8 @@ def main():
         lines.append(f"| {r[0]} | `{r[1]}` | `{r[3]}` |")
 
     lines += [
-        "", "从这几行能直接还原出一条完整证据链：`INSERT` → `UPDATE` → `DELETE` 都留了原文，"
-        "包括谁执行的、几点几分、删的是哪张表的哪一行。**这就是等保 2.0 要求的“操作可追溯”的最小实现。**", "",
+        "", "从这几行能直接还原一条完整证据链：`INSERT` → `UPDATE` → `DELETE` 都留了原文，"
+        "包括谁执行的、几点几分、动的是哪张表哪一行。**这就是等保 2.0 要求的“操作可追溯”的最小实现。**", "",
         "### 代价与生产做法", "",
         "| 方案 | 记录范围 | 开销 | 适合 |",
         "| --- | --- | --- | --- |",
@@ -215,14 +240,14 @@ def main():
 
     lines += [
         "", "> 云上 DBbrain 给的是同一件事的托管版本：慢日志解析 + 索引建议 + 一键对比。"
-        "本地这套 `slow log + performance_schema + EXPLAIN` 的组合，能得出同样的结论，"
+        "本地这套 `slow log + performance_schema + EXPLAIN` 能得出同样的结论，"
         "差别只在“谁帮你跑”和“有没有历史趋势图”。", "",
         "## 四、这一节补上了什么", "",
         "| 安全项 | 云上做法 | 本地已做 |", "| --- | --- | --- |",
-        "| 传输加密 | 控制台开 SSL、下载 CA | ✅ 本文（REQUIRE SSL + 实测拒绝） |",
+        "| 传输加密 | 控制台开 SSL、下载 CA | ✅ 本文（REQUIRE SSL + 实测被拒 3159） |",
         "| 审计 | 数据库审计（按量） | ✅ 本文（general_log 还原证据链） |",
-        "| 存储加密 | TDE | ❌ 无法本地等价（需要 KMS 托管的密钥） |",
-        "| CAM 权限 | 子账号 + 自定义策略 | ❌ 无对应物（已用库内账号模拟最小权限，见 `05`） |",
+        "| 存储加密 | TDE | ❌ 本地无等价物（需 KMS 托管密钥） |",
+        "| CAM 权限 | 子账号 + 自定义策略 | ❌ 无对应物（已用库内账号模拟，见 `05`） |",
         "",
     ]
 
@@ -230,7 +255,7 @@ def main():
     with open(args.out, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     print(f"报告已写：{args.out}")
-    if not (not plain_ok and tls_ok):
+    if checks != 2:
         sys.exit(1)
 
 

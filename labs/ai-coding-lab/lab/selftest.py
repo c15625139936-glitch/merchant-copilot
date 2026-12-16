@@ -360,6 +360,29 @@ def _probe_loops_counts() -> None:
     assert probe_loops._stats([])["blind"] is None, "没有任何执行路径时必须记 n/a，不许记 0"
 
 
+def _probe_context_scan() -> None:
+    """上下文读数器必须在已知答案的输入上算出正确的越线轮/压缩轮。
+
+    这一项存在的理由很具体：`compact()` 的预算按【字符】算（24000），
+    模型的上下文按【token】算（num_ctx）。两个单位混着用时，压缩可能永远
+    来不及触发，先发生的是 Ollama 的静默截断。这正是"仪器自己不报警"的典型。
+    """
+    import probe_context
+
+    trace = []
+    for t in range(1, 21):                     # 20 轮 × 3000 字
+        trace.append({"turn": t, "type": "assistant", "text": "<tool>{}</tool>"})
+        trace.append({"turn": t, "type": "observation", "text": "x" * 3000})
+    s = probe_context._scan(trace, num_ctx=8192, budget_chars=24000)
+    # 累计字符 = 3007 × 轮；token ≈ 字符/1.6
+    # 第 5 轮 ≈ 15035 字符 ≈ 9397 token > 8192 → 越线
+    # 第 8 轮 ≈ 24056 字符 > 24000 → 压缩该触发
+    assert s["cross_turn"] == 5, s
+    assert s["compact_turn"] == 8, s
+    assert s["peak_chars"] == 3015 * 20, s     # 3000 + len("<tool>{}</tool>")
+    assert probe_context._scan([], 8192, 24000) is None, "空轨迹必须返回 None，不许编 0"
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -378,6 +401,7 @@ def main() -> int:
         ("臂写盘失败时整批中止（不再跑后面的臂）", _disk_full_aborts_batch),
         ("历史旧轮次会让归因表拒表，开跑前先拦", _stale_runs_block_batch),
         ("P2 读数器真的数出振荡/套娃/改空（不是恒 0）", _probe_loops_counts),
+        ("上下文读数器算对越线轮/压缩轮（字符 vs token）", _probe_context_scan),
     ):
         check(name, fn)
     print()

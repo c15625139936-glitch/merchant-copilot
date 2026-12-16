@@ -177,17 +177,24 @@ def to_md(cs, before, after, meta) -> str:
         "",
         f"- 实例：`{meta['host']}` / 库 `{meta['db']}`",
         f"- 时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        "- 计时方式：同一 SQL 跑 3 次取中位数（首次含冷缓存，故意保留）",
+        f"- 计时方式：同一 SQL 跑 3 次取中位数（首次含冷缓存，故意保留）",
+        f"- 本次范围：{'只跑了改前（--mode before），「改后」列为空' if not after else '改前 + 改后'}",
         "",
         "| # | 场景 | 改前(ms) | 改后(ms) | 提速 | 改前 type | 改后 type | 改后 Extra |",
         "| --- | --- | ---: | ---: | ---: | --- | --- | --- |",
     ]
     for i, c in enumerate(cs):
-        b, a = before[i], after[i] if after else {"ms": float("nan"), "type": "-", "extra": "-"}
-        speed = f"{b['ms'] / a['ms']:.1f}×" if after and a["ms"] > 0 else "-"
+        b = before[i]
+        if after:
+            a = after[i]
+            ms_after = f"{a['ms']:.1f}"
+            speed = f"{b['ms'] / a['ms']:.1f}×" if a["ms"] > 0 else "-"
+            type_after, extra_after = a["type"], (a["extra"] or "-")
+        else:
+            ms_after, speed, type_after, extra_after = "-", "-", "-", "-"
         lines.append(
-            f"| {c['no']} | {c['title']} | {b['ms']:.1f} | {a['ms']:.1f} | {speed} "
-            f"| {b['type']} | {a['type']} | {a['extra'] or '-'} |"
+            f"| {c['no']} | {c['title']} | {b['ms']:.1f} | {ms_after} | {speed} "
+            f"| {b['type']} | {type_after} | {extra_after} |"
         )
     lines += ["", "## 逐条病灶与改法", ""]
     for i, c in enumerate(cs):

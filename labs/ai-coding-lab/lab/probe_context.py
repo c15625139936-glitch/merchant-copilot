@@ -84,8 +84,13 @@ def main() -> int:
     ap.add_argument("--arm", default=None)
     ap.add_argument("--dir", default=None)
     ap.add_argument("--num-ctx", type=int, default=8192, help="模型实际上下文（模型/环境里的 num_ctx）")
-    ap.add_argument("--budget", type=int, default=24000, help="agent 的压缩预算（字符，默认 24000）")
+    ap.add_argument("--budget", type=int, default=None,
+                    help="agent 的压缩预算（字符）。默认按 num_ctx 推导：num_ctx×0.6×1.6")
     args = ap.parse_args()
+    if args.budget is None:
+        # 必须和 agent.token_budget_chars 保持一致，否则读数器报的预算和实际跑的不是一个数
+        from agent import token_budget_chars
+        args.budget = token_budget_chars(args.num_ctx)
 
     archive = Path(args.dir).expanduser() if args.dir else ARCHIVE
     if not archive.exists():

@@ -581,7 +581,12 @@ class Tools:
             regress = (f"❗【你把原本通过的用例弄坏了】{', '.join(regressed[:4])}"
                        f"{' 等' if len(regressed) > 4 else ''} {was}，"
                        f"现在挂了——这不是「还没修完」，是你最近一次改动引入的回归。\n"
-                       f"   → 调 undo_edit（不传 path 就撤回最近一次改动）"
+                       # 这里以前写的是"不传 path 就撤回最近一次改动"，
+                       # 而 undo_edit 恰恰要求传 path（不传会 ERROR）——
+                       # r5 的 t10 老实照做，撞了个 ERROR，白烧一轮。
+                       # 注意：这里的 path 是**测试**路径，不是刚改的文件。
+                       # 写错一次就变成叫它去撤 tests/（r5 的 t10 已经证明它会照做）。
+                       f'   → 调 undo_edit（path="{self._hist[-1]["path"] if self._hist else "刚改的文件"}"）'
                        f"回到上一个状态，再换思路重做，别在这个改坏的地基上继续加。\n")
         body = (f"$ {' '.join(shown)}\nexit={r.returncode}\n"
                 f"{exec_desc if self.exec_first else ''}"

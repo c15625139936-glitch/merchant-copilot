@@ -207,6 +207,14 @@ def main() -> int:
     print(f"{'合计':<24}{len(rows):>4}局      {tot['red_edits']:>7}{tot['undo']:>5}"
           f"{tot['rename']:>7}{tot['grow']:>5}{tot['shrink']:>5}"
           f"{tot['write']:>7}{tot['unread']:>5}{tot['switch']:>5}")
+    # 首动作分布：这个数我在 REPORT 里手数过一遍，手数就会错，让它自己印
+    import collections
+    first = collections.Counter(st.get("first_action") or "无红后动作"
+                                for *_, st, _ok in rows)
+    k = sum(v for a, v in first.items() if a != "无红后动作")
+    print("  红后第一个动作：" + "  ".join(
+        f"{a} {v}（{v / k:.0%}）" if k else f"{a} {v}"
+        for a, v in first.most_common()))
     if skipped:
         print(f"  另有 {skipped} 个读不懂的归档（顶层非 list），已跳过 —— 不当成 0")
     print("\n读法：'首红'=第一次跑测试变红的轮次；'未读'=改一个这局从没读过的文件；")

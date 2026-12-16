@@ -94,6 +94,36 @@ EXPLAIN ANALYZE SELECT * FROM orders WHERE created_at < '2026-11-01 00:00:00'
 ORDER BY created_at DESC LIMIT 20;
 ```
 
-它会显示 `(cost=... rows=59890) (actual time=0.05..0.09 rows=20 loops=1)`——**估算 59890、实际 20**，一眼就能看出 `rows` 的估算性质。
+它会显示"估算"和"实际"并排，一眼看出 `rows` 的估算性质。本机实测（12 万单、`idx_created` 已存在）：
+
+```sql
+-- 深分页：offset 96000
+EXPLAIN ANALYZE SELECT * FROM orders ORDER BY created_at DESC LIMIT 96000,20;
+
+EXPLAIN: -> Limit/Offset: 20/96000 row(s)  (cost=12098 rows=20) (actual time=89.6..89.6 rows=20 loops=1)
+    -> Sort: orders.created_at DESC, limit input to 96020 row(s) per chunk
+           (cost=12098 rows=119780) (actual time=84.3..87.8 rows=96020 loops=1)
+        -> Table scan on orders  (cost=12098 rows=119780) (actual time=2.54..35 rows=120000 loops=1)
+```
+
+```sql
+-- 游标分页：同一张表、同一个排序、同一个索引
+EXPLAIN ANALYZE SELECT * FROM orders WHERE created_at < '2026-11-01 00:00:00'
+ORDER BY created_at DESC LIMIT 20;
+
+EXPLAIN: -> Limit: 20 row(s)  (cost=12098 rows=20) (actual time=4.17..4.18 rows=20 loops=1)
+    -> Index range scan on orders using idx_created over (created_at < '2026-11-01 00:00:00')
+       (reverse), with index condition  (cost=12098 rows=59890) (actual time=4.17..4.18 rows=20 loops=1)
+```
+
+| | offset 分页 | 游标分页 |
+| --- | ---: | ---: |
+| 实际耗时 | 89.6 ms | **4.18 ms** |
+| 读了多少行 | **120,000**（全表）+ 排序 96,020 | **20** |
+| 代价差 | — | **21×** |
+
+注意第一份计划里的 `Table scan on orders ... rows=120000`：`idx_created` 明明存在，优化器却**主动放弃了它**。原因很物理——用索引翻 96,020 条索引项、每条再回表取整行，就是 9.6 万次随机 IO；比"全表顺序扫 12 万行 + 内存里排个序"更贵。**成本模型选的是总代价更低的那条，不是"有索引就用索引"。**
+
+这就是"索引救不了深分页"的物理原因：`offset` 让回表次数随页码线性增长，不是索引的问题，是分页方式的问题。
 
 代价是这个语句会真跑一遍，**别在生产上对没加 `LIMIT` 的慢查询随手执行**。

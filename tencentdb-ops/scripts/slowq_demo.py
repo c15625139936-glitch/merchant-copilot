@@ -179,6 +179,9 @@ def to_md(cs, before, after, meta) -> str:
         f"- 时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"- 计时方式：同一 SQL 跑 3 次取中位数（首次含冷缓存，故意保留）",
         f"- 本次范围：{'只跑了改前（--mode before），「改后」列为空' if not after else '改前 + 改后'}",
+        *([f"- ⚠️ **基线已被污染**：本次「改前」在 `{'、'.join(meta['dirty'])}` 已存在的库上测得，"
+           f"不是真正的无索引状态。要干净对比先跑 `--mode drop` 再 `--mode both`。"]
+          if meta.get("dirty") and before else []),
         "",
         "| # | 场景 | 改前(ms) | 改后(ms) | 提速 | 改前 type | 改后 type | 改后 Extra |",
         "| --- | --- | ---: | ---: | ---: | --- | --- | --- |",
@@ -257,6 +260,20 @@ def main():
     print(f"orders {total:,} 行，深分页 offset={offset:,}，买家取样 buyer_id={buyer}")
 
     cs = cases(offset, buyer)
+
+    # 「改前」基线是否干净：本脚本要加的索引如果已经在库里，before 就是被优化过的状态
+    dirty = []
+    with conn.cursor() as cur:
+        for table, name, _ in FIXES:
+            cur.execute("SELECT COUNT(*) FROM information_schema.statistics "
+                        "WHERE table_schema = DATABASE() AND table_name = %s AND index_name = %s",
+                        (table, name))
+            if cur.fetchone()[0]:
+                dirty.append(f"{table}.{name}")
+    if dirty and args.mode in ("before", "both"):
+        print(f"  ⚠️ 库里已有 {', '.join(dirty)}，本次「改前」不是干净基线"
+              f"（想要干净对比先跑 --mode drop）")
+
     before = measure(conn, cs, "before")
     after = None
     if args.mode in ("both", "after"):
@@ -268,7 +285,7 @@ def main():
             time.sleep(10)
         after = measure(conn, cs, "after")
 
-    md = to_md(cs, before, after, {"host": args.host, "db": args.db})
+    md = to_md(cs, before, after, {"host": args.host, "db": args.db, "dirty": dirty})
     os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
         f.write(md)

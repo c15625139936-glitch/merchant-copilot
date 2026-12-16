@@ -93,8 +93,16 @@ def main():
         ssl_cert = var(cur, "ssl_cert")
         require_secure = var(cur, "require_secure_transport")
         root_cipher = status(cur, "Ssl_cipher") or ""
+        # ssl_ca 只存文件名（如 "ca.pem"），真实位置要拼 datadir
+        datadir = var(cur, "datadir") or ""
+        ssl_ca_raw = ssl_ca
+        if ssl_ca and not os.path.isabs(ssl_ca):
+            ssl_ca = os.path.join(datadir, ssl_ca)
+        if ssl_cert and not os.path.isabs(ssl_cert):
+            ssl_cert = os.path.join(datadir, ssl_cert)
         print(f"  have_ssl={have_ssl}（8.4 已移除，预期 None）")
-        print(f"  ssl_ca={ssl_ca}")
+        print(f"  datadir={datadir}")
+        print(f"  ssl_ca={ssl_ca_raw} → {ssl_ca}")
         print(f"  root 当前连接加密套件={root_cipher or '（未加密）'}")
         if not ssl_ca or not os.path.exists(ssl_ca):
             sys.exit(f"服务端没有可用证书（ssl_ca={ssl_ca}），无法做该实验")
@@ -189,7 +197,8 @@ def main():
         "## 一、传输加密（TLS）", "",
         "| 项 | 值 |", "| --- | --- |",
         f"| `have_ssl` | `{have_ssl}`（**MySQL 8.4 已移除该变量**，8.0.26 起弃用；判可用性看 `ssl_ca`） |",
-        f"| `ssl_ca` | `{ssl_ca}` |",
+        f"| `ssl_ca` | `{ssl_ca_raw}` → `{ssl_ca}`（**只存文件名，真实路径要拼 `datadir`**） |",
+        f"| `datadir` | `{datadir}` |",
         f"| `ssl_cert` | `{ssl_cert}` |",
         f"| `require_secure_transport` | `{require_secure}`（关＝全局不强制，靠账号级 REQUIRE SSL 卡） |",
         f"| root 自身连接的套件 | `{root_cipher or '未加密'}` — **客户端库默认就会协商 TLS** |",

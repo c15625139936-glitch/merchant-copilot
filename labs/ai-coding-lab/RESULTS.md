@@ -1359,3 +1359,67 @@ shutil.Error: [('.../tests/__pycache__/test_textstat.cpython-315-pytest-9.2.0.py
 `inspect_edits.py --task t6_report --arm best --path money.py --width 100`
 看它在那 10 局里到底往诱饵里写了什么。若形态是"在 money.py 里反复加 ROUND_HALF_UP"，
 那 P2 的第一个实验就有了具体假设：**诱饵是导航问题，不是能力问题**（它知道怎么改，改错了地方）。
+
+## 第二十四轮：`inspect_edits` 把「它不会改」这个说法彻底推翻了
+
+只读复核 `--task t6_report --arm best --path money.py --width 100`，10 局全部摊开。
+**10/10 局，第 2 轮就是那次正确的改动：**
+
+```
+t2  edit_file  old=d.quantize(Decimal("0.01"))
+               new=d.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+```
+
+正确的运算符、正确的 `rounding=` 参数、正确的目标值。它一直都会。它只是写在 `money.py` 里。
+
+### 磁铁的机关（这次看清了）
+
+`fixtures/repo/money.py` 的 `round_cents` 里有这一行：
+
+```python
+d = Decimal(str(amount));  return float(d.quantize(Decimal("0.01")))
+```
+
+`fixtures/repo/fmt.py` 第 7 行是：
+
+```python
+d = Decimal(str(x)).quantize(Decimal("0.01"))
+```
+
+**逐字同构，只差变量名。** 而更致命的是 docstring：`money.round_cents` 写着
+「金额按"四舍五入"保留两位小数」，`fmt.fmt_money` 只写「金额与百分比格式化」。
+**用户要的那个词（四舍五入）只出现在诱饵里，目标文件的注释里没有。**
+任何按词检索都会先命中诱饵；而诱饵里那行**确实也是同类 bug**——修它不叫乱改，
+叫"修了一个真 bug，只是这次考试考的是另一个文件里的那份拷贝"。
+
+`report.py` 只 `from fmt import fmt_money, fmt_pct`，从不 import `money`。
+工具层给的失败信息是 `0.12 == 0.13` 这种断言差——两个文件都能产生这个差。
+
+### 第 3 轮之后发生了什么（这才是轮数 15 的来源）
+
+- **振荡**（r0、r2）：`ROUND_HALF_UP` → `ROUND_HALF_EVEN` → 改回来 → 再改过去。
+  HALF_EVEN 是「银行家舍入」的正确答案，只是不对这场考试。它在两个答案之间来回翻，
+  说明它拿到的是零信息，纯猜。
+- **套娃**（r7，24 轮里 11 次动这个文件）：`.quantize(...).quantize(...)` 一层层往外叠，
+  越叠越长。
+- **推倒重写**（r5）：把 `fmt_money`/`round_cents` 换成自己发明的
+  `format_currency`/`format_item`——把 API 拆了。（那些 `old` 在 money.py 里根本不存在，
+  `edit_file` 是拒绝的；`inspect_edits` 打印的是**尝试**，不是成功。）
+- **撤销**（r3、r6）：改对了再 undo，回来从零开始。
+
+### 修正一个我说过的话
+
+二十三轮我写「这是导航问题，不是能力问题」——现在有了实证，这句话要再拆一层：
+**不是"找不到地方"，是"有两个地方，而错的那个更匹配关键词"。**
+区别很重要：前者靠 explore 子 agent 能治，后者靠 explore 会更严重
+（它会更有说服力地一路走向诱饵）。
+
+### 下一问（0 成本，只读，决定 P2 第一个实验）
+
+失败摘要里到底有没有点名 `fmt.py:7`？三条可能，指向三个完全不同的实验：
+
+1. 有，但埋在几百字断言之后 → 是**位置即权重**（r5 那次已经吃过一次这个亏）→ 修摘要顺序。
+2. 没有（只有 `0.12 == 0.13`）→ 是**失败信号缺少定位**→ 给 `run_tests` 加"断言来自哪个文件哪一行"。
+3. 有且在第一位，它还是不看 → 信号进不了决策 → t6 到此为止，真的转 P2。
+
+判据**先写死**：拿到答案前不许动代码；三个分支各对应上面那一个改动，不做组合拳。

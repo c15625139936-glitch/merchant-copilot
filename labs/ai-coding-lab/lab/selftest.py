@@ -383,6 +383,34 @@ def _probe_context_scan() -> None:
     assert probe_context._scan([], 8192, 24000) is None, "空轨迹必须返回 None，不许编 0"
 
 
+def _compact_budget_from_num_ctx() -> None:
+    """压缩预算必须由 num_ctx 推导，且压缩发生时真的在轨迹里留一条事件。
+
+    2026-12-17 查出来的事：预算是写死的 24000 **字符**，和 num_ctx（token）之间
+    没有任何换算；70 局里压缩一次都没触发（峰值字符中位 9402），而峰值 token
+    中位 5876 早越过模型档位。也就是说上下文管理在这 70 局里是死代码——
+    它没有让任何一项读数变红，所以从来没人发现。
+    """
+    from agent import Agent, token_budget_chars, CHARS_PER_TOKEN, compact
+
+    # 换算：8192 token ×0.6 余量 ×1.6 字符/token
+    assert token_budget_chars(8192) == int(8192 * 0.6 * CHARS_PER_TOKEN)
+    assert token_budget_chars(16384) > token_budget_chars(8192)
+    assert token_budget_chars(64) == 2000, "再小的档位也要留一个能干活的下限"
+
+    ag = Agent(root=HERE.parent / "fixtures" / "repo", num_ctx=100, verbose=False)
+    assert ag.budget == 2000, ag.budget
+    msgs = [{"role": "system", "content": "S"}] + [{"role": "user", "content": "x" * 3000}] * 3
+    out = ag._maybe_compact(msgs, 3)
+    assert sum(len(m["content"]) for m in out) < sum(len(m["content"]) for m in msgs)
+    ev = [t for t in ag.trace if t.get("type") == "compact"]
+    assert len(ev) == 1 and ev[0]["after"] < ev[0]["before"], ag.trace
+    # 不该压缩的时候必须一条事件都不留
+    ag.trace.clear()
+    ag._maybe_compact([{"role": "user", "content": "short"}], 1)
+    assert not ag.trace, "没超预算却记了压缩事件"
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -402,6 +430,7 @@ def main() -> int:
         ("历史旧轮次会让归因表拒表，开跑前先拦", _stale_runs_block_batch),
         ("P2 读数器真的数出振荡/套娃/改空（不是恒 0）", _probe_loops_counts),
         ("上下文读数器算对越线轮/压缩轮（字符 vs token）", _probe_context_scan),
+        ("压缩预算由 num_ctx 推导且真会触发", _compact_budget_from_num_ctx),
     ):
         check(name, fn)
     print()

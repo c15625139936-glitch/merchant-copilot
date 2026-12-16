@@ -56,6 +56,7 @@ def _scan(trace, num_ctx: int, budget_chars: int):
     if not by_turn:
         return None
 
+    real = [t for t in trace if isinstance(t, dict) and t.get("type") == "compact"]
     cum = 0
     peak = 0
     cross_turn = None
@@ -68,6 +69,7 @@ def _scan(trace, num_ctx: int, budget_chars: int):
         if compacted_at is None and cum > budget_chars:
             compacted_at = turn
     return {
+        "real_compact": len(real),
         "last_turn": max(by_turn),
         "peak_chars": peak,
         "peak_tokens": _est_tokens(peak),
@@ -123,13 +125,13 @@ def main() -> int:
     print(f"假设 num_ctx={args.num_ctx}  token≈字符/{CHARS_PER_TOKEN}（保守低估）")
     print(f"     压缩预算={args.budget} 字符（agent 内部按字符算）\n")
     print(f"{'任务':<13}{'臂':<10}{'局':>4}{'末轮':>5}{'峰字符':>8}{'峰token':>8}"
-          f"{'压缩轮':>7}{'越线轮':>7}")
+          f"{'压缩轮':>7}{'越线轮':>7}{'实压':>5}")
     print("-" * 66)
     for r in sorted(rows, key=lambda r: (r["task"], r["arm"], r["run"])):
         ct = "-" if r["compact_turn"] is None else str(r["compact_turn"])
         xt = "-" if r["cross_turn"] is None else str(r["cross_turn"])
         print(f"{r['task']:<13}{r['arm']:<10}{r['run']:>4}{r['last_turn']:>5}"
-              f"{r['peak_chars']:>8}{r['peak_tokens']:>8}{ct:>7}{xt:>7}")
+              f"{r['peak_chars']:>8}{r['peak_tokens']:>8}{ct:>7}{xt:>7}{r['real_compact']:>5}")
 
     n = len(rows)
     crossed = [r for r in rows if r["cross_turn"] is not None]
@@ -146,6 +148,8 @@ def main() -> int:
         print("    → 这些局的后半程是在被静默截断的上下文里跑的，压缩阈值没起保护作用。")
     print(f"  峰值字符中位 {sorted(r['peak_chars'] for r in rows)[n // 2]}，"
           f"峰值 token 中位 {sorted(r['peak_tokens'] for r in rows)[n // 2]}")
+    print(f"  轨迹里真实记录到的压缩次数合计：{sum(r['real_compact'] for r in rows)}"
+          f"（'实压' 列；老归档没有这类事件，所以它只对改动之后的批次有效）")
     print("  注：重读同一个文件、重复 observation 会被累计，所以这是【上限估计】，不是精确计数。")
     return 0
 

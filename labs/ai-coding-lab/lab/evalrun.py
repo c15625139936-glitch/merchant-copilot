@@ -213,6 +213,8 @@ def build_parser() -> argparse.ArgumentParser:
     _add(ap, "--native", action="store_true",
                     help="用原生 tool calling（OpenAI tools 协议）代替手写文本协议。"
                          "只有一个变量，其余全同。")
+    ap.add_argument("--num-ctx", type=int, default=None,
+                    help="模型上下文档位（token）：默认读 LLM_NUM_CTX，再不行 8192")
     return ap
 
 
@@ -223,7 +225,7 @@ def main() -> None:
     spec = json.loads((HERE / "tasks.json").read_text())
     tasks = [t for t in spec["tasks"] if not args.task or t["id"] in args.task]
 
-    from agent import Agent  # 延迟导入，保证 --help 不需要模型
+    from agent import Agent, token_budget_chars, CHARS_PER_TOKEN  # 延迟导入，--help 不需要模型
 
     if getattr(args, "native", False):
         # 这条通道在 qwen2.5-coder:7b-instruct 上已经实测证伪（见 RESULTS 第七轮读结果）：
@@ -232,6 +234,10 @@ def main() -> None:
         print("⚠ --native：本模型（qwen2.5-coder 系）实测拿不到 tool_calls，"
               "整轮会退化成纯文本。除非你先跑 probe_tools.py 看到 A 就通，"
               "否则默认的文本协议才是能用的那条。\n")
+    num_ctx = args.num_ctx or int(os.getenv("LLM_NUM_CTX") or 8192)
+    budget = token_budget_chars(num_ctx)
+    print(f"上下文预算 {budget} 字符（num_ctx={num_ctx} ×0.6 ×{CHARS_PER_TOKEN}）"
+          f"—— 超过它就压缩；低于它说明这一局根本用不到上限")
     green_before = baseline_green(spec["all_tests"])
     power = power_state()
     print(f"基线绿：{green_before or '（无）'}")
@@ -262,7 +268,7 @@ def main() -> None:
             t0 = time.time()
             ag = Agent(root=work, model=args.model, base_url=args.base_url,
                        api_key=args.api_key, max_turns=args.max_turns,
-                       verbose=args.verbose, target_test=task["test"],
+                       verbose=args.verbose, target_test=task["test"], num_ctx=num_ctx,
                        native=getattr(args, "native", False),
                        repo_map=getattr(args, "repo_map", False),
                        stack=getattr(args, "stack", False),
@@ -307,6 +313,8 @@ def main() -> None:
                 "noop_gate": bool(getattr(args, "noop_gate", True)),
                 "anchor": bool(getattr(args, "anchor", True)),
                 "code": FP,
+                "num_ctx": num_ctx,
+                "compact": sum(1 for t in ag.trace if t.get("type") == "compact"),
                 "arm": getattr(args, "arm", ""),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],

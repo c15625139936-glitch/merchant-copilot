@@ -99,7 +99,18 @@ def main():
 
     # 3) 上下文档位（不能只看"能跑"，要看够不够装）
     n_ctx = os.getenv("LLM_NUM_CTX")
-    print(f"✓ 上下文档位：{n_ctx or '未声明（建议在 Modelfile 里设 num_ctx 16384）'}")
+    if n_ctx:
+        print(f"✓ 上下文档位：{n_ctx}")
+    else:
+        print("!! 上下文档位：未声明 —— 模型用的是 Ollama 的默认值（2048/4096），"
+              "而实测峰值 token 中位 5876、最高 14692。")
+        print("   也就是说从中间某轮开始，prompt 最前面（system + 任务目标）可能已被静默截断。")
+        print("   修法（二选一，选完重跑 check_llm 应看到具体数字）：")
+        print("     a) 派生一个带 num_ctx 的模型：")
+        print("        printf 'FROM qwen2.5-coder:7b-instruct\\nPARAMETER num_ctx 16384\\n' > Modelfile")
+        print("        ollama create qwen2.5-coder:7b-lab -f Modelfile")
+        print("        export LLM_MODEL=qwen2.5-coder:7b-lab LLM_NUM_CTX=16384")
+        print("     b) 新版 Ollama 可用环境变量：export OLLAMA_CONTEXT_LENGTH=16384（重启服务后生效）")
     print("-" * 52)
     print("体检通过，可以跑：python lab/evalrun.py --task t1_textstat --verbose")
     return 0

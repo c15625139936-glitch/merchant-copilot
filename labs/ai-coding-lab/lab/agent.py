@@ -259,6 +259,22 @@ def extract_tool(out: str):
     return spec, note
 
 
+# 字符→token 的换算（qwen 系中文约 1.1–1.6 字符/token）。取 1.6 是保守值：
+# 宁可把预算算小一点，也不要让"以为还有余量"变成 Ollama 前端的静默截断。
+CHARS_PER_TOKEN = 1.6
+
+
+def token_budget_chars(num_ctx: int, share: float = 0.6) -> int:
+    """把 num_ctx（token）换成 compact 用的字符预算。
+
+    以前这里是个写死的 24000 字符，和 num_ctx 之间没有任何换算关系——
+    2026-12-17 的读数：70 局的峰值字符中位 9402，**压缩一次都没触发过**，
+    而峰值 token 中位 5876、最高 14692，早就越过了模型的档位。
+    也就是说"上下文管理"这个模块在这 70 局里是死代码。
+    """
+    return max(2000, int(num_ctx * share * CHARS_PER_TOKEN))
+
+
 def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
     """上下文预算管理：先掐旧工具输出，再丢最老轮次。
     顺序很重要——直接丢轮次会丢任务目标，先掐冗余观察才是对的。
@@ -296,7 +312,7 @@ def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
 class Agent:
     def __init__(self, root, model="qwen2.5-coder:7b-instruct",
                  base_url="http://127.0.0.1:11434/v1", api_key="ollama",
-                 max_turns=24, budget=24000, verbose=True, target_test=None,
+                 max_turns=24, budget=None, num_ctx=8192, verbose=True, target_test=None,
                  anchor=True,
                  native=False, repo_map=False, stack=False,
                  exec_trace=True, read_gate=False,
@@ -314,7 +330,9 @@ class Agent:
         self.client = OpenAI(base_url=base_url, api_key=api_key,
                              timeout=180.0, max_retries=1)
         self.max_turns = max_turns
-        self.budget = budget
+        self.num_ctx = num_ctx
+        # 不传 budget 就按 num_ctx 推导；显式传了才用别人的数（老批次的复现需要它）
+        self.budget = budget if budget else token_budget_chars(num_ctx)
         # 本任务的目标测试文件。用来判断"什么时候算干完了"——
         # 不说清这件事，模型在测试变绿之后会继续找活干：t4_dates 上好端端
         # 4 轮能完成的任务，它跑去读 money.py、改 money.py，跑了 12 轮。
@@ -375,6 +393,24 @@ class Agent:
                     ensure_ascii=False) + "</tool>")
             out = (out + "\n" + "\n".join(shown)).strip()
         return am, out
+
+    def _maybe_compact(self, messages: list[dict], turn: int) -> list[dict]:
+        """超预算就压缩，并在轨迹里留一条事件。
+
+        抽成方法是为了**能被自检直接调用**——以前它是循环里的一段内联代码，
+        70 局里压缩一次都没触发也没人发现，因为没有任何一处读数会因为它而死。
+        """
+        before = sum(len(m.get("content") or "") for m in messages)
+        if before <= self.budget:
+            return messages
+        out = compact(messages, self.budget)
+        after = sum(len(m.get("content") or "") for m in out)
+        self.trace.append({
+            "turn": turn, "type": "compact",
+            "text": (f"上下文压缩：{before} → {after} 字符"
+                     f"（预算 {self.budget} 字符 = num_ctx {self.num_ctx} ×0.6 ×{CHARS_PER_TOKEN}）"),
+            "before": before, "after": after})
+        return out
 
     def _state(self) -> str:
         """整份工作区的指纹。熔断只看它——不看模型调了哪个工具。
@@ -596,7 +632,7 @@ class Agent:
                 messages.append({"role": "assistant", "content": out})
                 messages.append({"role": "user",
                                  "content": f"<observation>\n{obs}\n</observation>"})
-            messages = compact(messages, self.budget)
+            messages = self._maybe_compact(messages, turn)
 
             # 熔断：连续若干轮工作区没有出现【新】状态，说明这一局已经死了。
             # 干等 max_turns 只是把 400 秒烧成 580 秒，不产生任何信息。

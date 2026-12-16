@@ -192,17 +192,23 @@ def md(results) -> str:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--host", required=True)
+    ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=6379)
     ap.add_argument("--password", default="")
+    ap.add_argument("--unix-socket", default="", help="走 unix socket 连（绕开 TCP，本地调试用）")
     ap.add_argument("--mode", choices=["all", "penetration", "breakdown", "avalanche"], default="all")
     ap.add_argument("--out", default="assets/07-缓存三兄弟实验.md")
     args = ap.parse_args()
 
-    r = redis.Redis(host=args.host, port=args.port, password=args.password or None,
-                    socket_timeout=5, decode_responses=True)
+    if args.unix_socket:
+        r = redis.Redis(unix_socket_path=args.unix_socket, socket_timeout=5, decode_responses=True)
+        where = f"unix:{args.unix_socket}"
+    else:
+        r = redis.Redis(host=args.host, port=args.port, password=args.password or None,
+                        socket_timeout=5, decode_responses=True)
+        where = f"{args.host}:{args.port}"
     r.ping()
-    print(f"Redis 已连接 {args.host}:{args.port}")
+    print(f"Redis 已连接 {where}")
 
     db = FakeDB()
     results = []

@@ -90,8 +90,11 @@ def main() -> int:
         touched = calls if args.path_any else [
             c for c in calls if c[2].get("path", "").endswith(args.path)]
         mark = "PASS" if ok else "FAIL"
-        print(f"\n=== r{run}  {mark}  轮数={len([t for t in trace if t.get('type')=='assistant'])}"
-              f"  碰 {args.path} ×{len(touched)}")
+        n_ass = len([t for t in trace if t.get('type') == 'assistant'])
+        # --path-any 时 touched 是全部调用，"碰 fmt.py ×18"是假的：18 是调用总数
+        head = (f"全部调用 ×{len(touched)}" if args.path_any
+                else f"碰 {args.path} ×{len(touched)}")
+        print(f"\n=== r{run}  {mark}  轮数={n_ass}  {head}")
         if not touched:
             # 没碰过也要说清它去了哪，否则"没碰"和"没读到"分不开
             seen = []
@@ -109,7 +112,8 @@ def main() -> int:
                 if name == "edit_file":
                     print(f"    {'':<16} new={nw[:w]}")
             else:
-                print(f"    t{turn:<2} {name}")
+                p = a.get("path") or ""
+                print(f"    t{turn:<2} {name}" + (f"  {p}" if p else ""))
     return 0
 
 

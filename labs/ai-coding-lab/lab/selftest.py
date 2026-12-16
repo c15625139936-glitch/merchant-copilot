@@ -388,6 +388,42 @@ def _probe_context_scan() -> None:
     assert r["compact_turn"] == 9 and r["real_compact"] == 1, r
 
 
+def _probe_red_sees_rename() -> None:
+    """红灯后的动作必须真数得出来（不是恒 0 的列）。"""
+    import probe_red
+    tool = lambda n, **a: "<tool>" + __import__("json").dumps({"name": n, "args": a}) + "</tool>"
+    tr = [
+        {"turn": 1, "type": "assistant", "text": tool("read_file", path="fmt.py")},
+        {"turn": 1, "type": "observation", "text": "def fmt_money(x): ..."},
+        {"turn": 2, "type": "assistant", "text": tool("run_tests")},
+        {"turn": 2, "type": "observation",
+         "text": "1 failed, 22 passed in 0.4s\nFAILED tests/test_report.py::t"},
+        {"turn": 3, "type": "assistant", "text": tool(
+            "edit_file", path="fmt.py",
+            old="def fmt_money(x):", new="def format_currency(a):\n    return 1")},
+        {"turn": 3, "type": "observation", "text": "ok"},
+        {"turn": 4, "type": "assistant", "text": tool("undo_edit")},
+        {"turn": 4, "type": "observation", "text": "已撤销"},
+        {"turn": 5, "type": "assistant", "text": tool(
+            "edit_file", path="never.py", old="x", new="x" * 50)},
+        {"turn": 5, "type": "observation", "text": "ok"},
+    ]
+    st = probe_red._scan(tr)
+    assert st["red_edits"] == 3, st          # rename + undo + grow，都在红后
+    assert st["rename"] == 1 and st["undo"] == 1 and st["grow"] == 1, st
+    assert st["first_action"] == "rename", st
+    assert st["unread"] == 1, st             # never.py 这局从没读过
+    assert st["first_red"] == 2, st
+    assert probe_red._scan([]) is None, "空轨迹必须返回 None"
+    # 绿着的时候改，不算红后动作
+    tr2 = [{"turn": 1, "type": "assistant", "text": tool("run_tests")},
+           {"turn": 1, "type": "observation", "text": "23 passed in 0.2s"},
+           {"turn": 2, "type": "assistant", "text": tool(
+               "edit_file", path="a.py", old="ab", new="a")},
+           {"turn": 2, "type": "observation", "text": "ok"}]
+    assert probe_red._scan(tr2)["red_edits"] == 0, probe_red._scan(tr2)
+
+
 def _inspect_edits_has_run() -> None:
     """读数器必须支持 --run：我给用户下过这条命令，它当时根本不存在。"""
     import subprocess
@@ -447,6 +483,7 @@ def main() -> int:
         ("上下文读数器算对越线轮/压缩轮（字符 vs token）", _probe_context_scan),
         ("压缩预算由 num_ctx 推导且真会触发", _compact_budget_from_num_ctx),
         ("读数器真的支持 --run（下过的命令必须存在）", _inspect_edits_has_run),
+        ("红灯之后的动作真数得出来（不是恒 0 的列）", _probe_red_sees_rename),
     ):
         check(name, fn)
     print()

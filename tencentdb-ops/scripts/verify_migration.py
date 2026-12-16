@@ -27,15 +27,24 @@ import hashlib
 import os
 import sys
 
-# 每张表：主键、参与指纹的列、行数上限（抽样用）
+# 每张表：主键（单列写字符串，复合主键写列表，与 DDL 保持一致）
 TABLES = {
     "shops": {"pk": "shop_id", "cols": ["shop_id", "shop_name", "region", "category", "open_date"]},
     "skus": {"pk": "sku_id", "cols": ["sku_id", "shop_id", "category", "price_cents", "stock"]},
     "orders": {"pk": "order_id", "cols": ["order_id", "shop_id", "buyer_id", "status", "pay_amount_cents", "created_at"]},
     "order_items": {"pk": "item_id", "cols": ["item_id", "order_id", "sku_id", "qty", "unit_price_cents"]},
     "refunds": {"pk": "refund_id", "cols": ["refund_id", "order_id", "sku_id", "reason_code", "amount_cents", "created_at"]},
-    "traffic_daily": {"pk": "stat_date", "cols": ["stat_date", "shop_id", "sku_id", "uv", "pv", "gmv_cents"]},
+    # 流量日表是复合主键（日期×店铺×SKU）。写成 stat_date 单列会把不同店铺的行混成一行，
+    # 抽样必然误报——这是本脚本自己踩过的坑，别再改回去。
+    "traffic_daily": {"pk": ["stat_date", "shop_id", "sku_id"],
+                      "cols": ["stat_date", "shop_id", "sku_id", "uv", "pv", "gmv_cents"]},
 }
+
+
+def pk_cols(spec):
+    """主键列：单列写字符串，复合主键写列表，这里统一成列表。"""
+    pk = spec["pk"]
+    return list(pk) if isinstance(pk, (list, tuple)) else [pk]
 
 
 def norm(v):
@@ -43,6 +52,15 @@ def norm(v):
         return ""
     s = str(v)
     return s[:-2] if s.endswith(".0") else s
+
+
+def row_key(row, pkcols):
+    """一行的主键值（规范化成字符串元组），复合主键也不会串行。"""
+    return tuple(norm(row.get(c)) for c in pkcols)
+
+
+def key_str(key):
+    return "/".join(key)
 
 
 def digest(rows, cols):
@@ -63,13 +81,25 @@ def read_csv_table(path, table, limit=None):
     return rows[:limit] if limit else rows
 
 
-def mysql_rows(conn, table, cols, pk, sample_ids=None):
+def mysql_rows(conn, table, cols, pkcols, sample_rows=None):
+    """读整表（按主键排序，保证每次顺序一致）或按主键抽样读。
+
+    复合主键用行构造器 IN ((a,b,c),(d,e,f))，MySQL 8 支持且能走索引。
+    """
+    sel, order = ",".join(cols), ",".join(pkcols)
     cur = conn.cursor()
-    if sample_ids:
-        ph = ",".join(["%s"] * len(sample_ids))
-        cur.execute(f"SELECT {','.join(cols)} FROM {table} WHERE {pk} IN ({ph})", tuple(sample_ids))
+    if sample_rows:
+        keys = [tuple(r[c] for c in pkcols) for r in sample_rows]
+        params = tuple(v for k in keys for v in k)
+        if len(pkcols) == 1:
+            ph = ",".join(["%s"] * len(keys))
+            cur.execute(f"SELECT {sel} FROM {table} WHERE {order} IN ({ph}) ORDER BY {order}", params)
+        else:
+            rowph = "(" + ",".join(["%s"] * len(pkcols)) + ")"
+            ph = ",".join([rowph] * len(keys))
+            cur.execute(f"SELECT {sel} FROM {table} WHERE ({order}) IN ({ph}) ORDER BY {order}", params)
     else:
-        cur.execute(f"SELECT {','.join(cols)} FROM {table}")
+        cur.execute(f"SELECT {sel} FROM {table} ORDER BY {order}")
     names = [d[0] for d in cur.description]
     out = [dict(zip(names, r)) for r in cur.fetchall()]
     cur.close()
@@ -115,9 +145,9 @@ def main():
     all_ok = True
     details = []
     for table, spec in TABLES.items():
-        cols, pk = spec["cols"], spec["pk"]
-        src_rows = read_csv_table(args.src_csv, table) if args.src_csv else mysql_rows(src, table, cols, pk)
-        dst_rows = mysql_rows(dst, table, cols, pk)
+        cols, pks = spec["cols"], pk_cols(spec)
+        src_rows = read_csv_table(args.src_csv, table) if args.src_csv else mysql_rows(src, table, cols, pks)
+        dst_rows = mysql_rows(dst, table, cols, pks)
 
         src_n, dst_n = len(src_rows), len(dst_rows)
         count_ok = src_n == dst_n
@@ -125,19 +155,24 @@ def main():
         fp_dst = digest(dst_rows, cols) if dst_rows else "-"
         fp_ok = fp_src == fp_dst
 
-        # 抽样：源端前 sample 个主键，去目标端逐字段比
-        sample_ids = [r[pk] for r in src_rows[: args.sample]]
-        dst_sample = {norm(r[pk]): r for r in mysql_rows(dst, table, cols, pk, sample_ids)} if sample_ids else {}
-        src_sample = {norm(r[pk]): r for r in src_rows[: args.sample]}
+        # 抽样：源端前 sample 行，按（可能是复合的）主键去目标端逐字段比
+        sample_src = src_rows[: args.sample]
+        dst_sample = {row_key(r, pks): r
+                      for r in mysql_rows(dst, table, cols, pks, sample_src)} if sample_src else {}
+        src_sample = {row_key(r, pks): r for r in sample_src}
         diffs = []
         for k, srow in src_sample.items():
             drow = dst_sample.get(k)
             if drow is None:
-                diffs.append(f"{k}: 目标端缺行")
+                diffs.append(f"{key_str(k)}: 目标端缺行")
                 continue
             for c in cols:
                 if norm(srow.get(c)) != norm(drow.get(c)):
-                    diffs.append(f"{k}.{c}: 源 {norm(srow.get(c))!r} ≠ 目标 {norm(drow.get(c))!r}")
+                    diffs.append(f"{key_str(k)}.{c}: 源 {norm(srow.get(c))!r} ≠ 目标 {norm(drow.get(c))!r}")
+        # 自检：抽 sample 行却凑不出 sample 个唯一主键，说明主键定义漏了列（复合主键被当成单列）
+        if len(src_sample) < len(sample_src):
+            diffs.append(f"源端抽样内主键重复：{len(sample_src)} 行只得到 {len(src_sample)} 个唯一主键，"
+                         f"检查 TABLES 里的主键是否漏了复合列")
         sample_ok = not diffs
         ok = count_ok and fp_ok and sample_ok
         all_ok &= ok

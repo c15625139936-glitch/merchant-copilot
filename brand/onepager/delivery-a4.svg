@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 595 842" width="210mm" height="297mm" style="max-width:100%;height:auto">
+  <!-- 掌柜台 · 交付包单页（A4 竖版，浅底，可直接打印）
+       viewBox 单位为 pt（595×842 = A4）。所有数字来自 docs/06-报价与服务条款.md，
+       不新增任何未定稿的承诺。 -->
+
+  <rect width="595" height="842" fill="#F3EFE6"/>
+
+  <!-- 顶部：品牌符号 + 品牌名 + 品类定位 -->
+  <g fill="none" stroke="#1F4A3D" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="64" y="52" width="34" height="34" rx="3"/>
+    <path d="M70 78 L76 71 L81 73 L91 62"/>
+  </g>
+  <circle cx="93" cy="59" r="3.2" fill="#B8432F"/>
+
+  <text x="110" y="76" font-family="'Source Han Serif SC','Songti SC',serif" font-size="17" fill="#1F4A3D">掌柜台</text>
+  <text x="170" y="76" font-family="'Helvetica Neue',Arial,sans-serif" font-size="8"
+        letter-spacing="2.4" fill="#1F4A3D" opacity="0.55">MERCHANT DESK</text>
+  <text x="531" y="76" text-anchor="end" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="8.5" letter-spacing="1.6" fill="#1F4A3D" opacity="0.55">产业带商家经营 COPILOT</text>
+
+  <line x1="64" y1="102" x2="531" y2="102" stroke="#1F4A3D" stroke-width="1" opacity="0.3"/>
+
+  <!-- 主标 -->
+  <text x="64" y="150" font-family="'Source Han Serif SC','Songti SC',serif"
+        font-size="36" fill="#1F4A3D">交付包：一页看懂</text>
+  <text x="64" y="176" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="11.5" fill="#1F4A3D" opacity="0.7">从单次诊断到私有化部署，五个档位。价格、内容、周期、不做什么，全部写在明面上。</text>
+  <text x="64" y="200" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="10" fill="#1F4A3D" opacity="0.5">老板先花 99 元看一次自己的店，觉得有用再谈一年。</text>
+
+  <line x1="64" y1="220" x2="531" y2="220" stroke="#1F4A3D" stroke-width="1" opacity="0.3"/>
+
+  <!-- 五档表 -->
+  <g font-family="'Source Han Sans SC','PingFang SC',sans-serif" font-size="8.5"
+     letter-spacing="1.4" fill="#1F4A3D" opacity="0.5">
+    <text x="64" y="244">档　位</text>
+    <text x="172" y="244">价　格</text>
+    <text x="290" y="244">包　含</text>
+    <text x="531" y="244" text-anchor="end">交　付</text>
+  </g>
+
+  <!-- 标准版行底：这一档是主推 -->
+  <rect x="56" y="292" width="483" height="40" fill="#1F4A3D" opacity="0.07"/>
+
+  <g font-family="'Source Han Sans SC','PingFang SC',sans-serif" fill="#1F4A3D">
+    <!-- 行 1 诊断版 -->
+    <text x="64" y="284" font-size="12">诊断版</text>
+    <text x="172" y="284" font-size="12">99 元 / 次</text>
+    <text x="290" y="284" font-size="9.5" opacity="0.85">单次完整诊断报告</text>
+    <text x="531" y="284" font-size="9" text-anchor="end" opacity="0.85">1 天</text>
+
+    <!-- 行 2 标准版 -->
+    <text x="64" y="324" font-size="12" font-weight="500">标准版</text>
+    <rect x="112" y="308" width="30" height="13" fill="#B8432F"/>
+    <text x="127" y="318" font-size="7.5" text-anchor="middle" fill="#F3EFE6" letter-spacing="0.5">主推</text>
+    <text x="172" y="324" font-size="12" font-weight="500">3,980 元 / 年</text>
+    <text x="290" y="324" font-size="9.5" opacity="0.85">4 个应用 + 月度报告 + 2 小时培训</text>
+    <text x="531" y="324" font-size="9" text-anchor="end" opacity="0.85">5 天</text>
+
+    <!-- 行 3 专业版 -->
+    <text x="64" y="364" font-size="12">专业版</text>
+    <text x="172" y="364" font-size="12">12,800 元 / 年</text>
+    <text x="290" y="364" font-size="9.5" opacity="0.85">12 个应用 + 数据接口 + 定制知识库</text>
+    <text x="531" y="364" font-size="9" text-anchor="end" opacity="0.85">10 天</text>
+
+    <!-- 行 4 交付版 -->
+    <text x="64" y="404" font-size="12">交付版</text>
+    <text x="172" y="404" font-size="12">3～8 万元 / 项目</text>
+    <text x="290" y="404" font-size="9.5" opacity="0.85">私有化部署 + 定制场景 + 3 个月陪跑</text>
+    <text x="531" y="404" font-size="9" text-anchor="end" opacity="0.85">3 周</text>
+
+    <!-- 行 5 白标合作 -->
+    <text x="64" y="444" font-size="12">白标合作</text>
+    <text x="172" y="444" font-size="12">30% 分成</text>
+    <text x="290" y="444" font-size="9.5" opacity="0.85">贴牌品牌与域名 + 按活跃账号抽成</text>
+    <text x="531" y="444" font-size="9" text-anchor="end" opacity="0.85">按渠道</text>
+  </g>
+
+  <g stroke="#1F4A3D" stroke-width="0.6" opacity="0.18">
+    <line x1="64" y1="292" x2="531" y2="292"/>
+    <line x1="64" y1="332" x2="531" y2="332"/>
+    <line x1="64" y1="372" x2="531" y2="372"/>
+    <line x1="64" y1="412" x2="531" y2="412"/>
+    <line x1="64" y1="452" x2="531" y2="452"/>
+  </g>
+
+  <text x="64" y="470" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="8" fill="#1F4A3D" opacity="0.5">「天」均指工作日；交付版按项目周计。</text>
+
+  <!-- 标准版里有什么 -->
+  <text x="64" y="500" font-family="'Source Han Serif SC','Songti SC',serif"
+        font-size="13" fill="#1F4A3D">标准版一年里，你家店会拿到什么</text>
+
+  <g font-family="'Source Han Sans SC','PingFang SC',sans-serif" font-size="9.5" fill="#1F4A3D" opacity="0.85">
+    <circle cx="68" cy="520" r="1.6" fill="#B8432F" stroke="none" opacity="1"/>
+    <text x="78" y="524">四个应用的配置与调优</text>
+    <circle cx="68" cy="542" r="1.6" fill="#B8432F" stroke="none" opacity="1"/>
+    <text x="78" y="546">知识库搭建，200 份文档量级</text>
+    <circle cx="68" cy="564" r="1.6" fill="#B8432F" stroke="none" opacity="1"/>
+    <text x="78" y="568">月度评测报告，附人工盲标一致度</text>
+
+    <circle cx="304" cy="520" r="1.6" fill="#B8432F" stroke="none" opacity="1"/>
+    <text x="314" y="524">2 小时线上培训，教到会自己看报告</text>
+    <circle cx="304" cy="542" r="1.6" fill="#B8432F" stroke="none" opacity="1"/>
+    <text x="314" y="546">工作日 24 小时内答疑</text>
+    <circle cx="304" cy="564" r="1.6" fill="#B8432F" stroke="none" opacity="1"/>
+    <text x="314" y="568">另计：数据接口开发 5,000 元 / 个</text>
+  </g>
+
+  <!-- 三条边界 -->
+  <line x1="64" y1="592" x2="64" y2="668" stroke="#B8432F" stroke-width="2.5"/>
+  <text x="78" y="606" font-family="'Source Han Serif SC','Songti SC',serif"
+        font-size="12" fill="#B8432F">以下三条不因付费而改变</text>
+
+  <g font-family="'Source Han Sans SC','PingFang SC',sans-serif" font-size="9.5" fill="#1F4A3D" opacity="0.85">
+    <text x="78" y="626"><tspan font-family="'Helvetica Neue',Arial,sans-serif" opacity="0.6">01</tspan>　不承诺 GMV、排名与流量结果</text>
+    <text x="78" y="646"><tspan font-family="'Helvetica Neue',Arial,sans-serif" opacity="0.6">02</tspan>　涉改写平台数据的操作（改价、改库存、改标题）一律不做，需商家人工执行</text>
+    <text x="78" y="666"><tspan font-family="'Helvetica Neue',Arial,sans-serif" opacity="0.6">03</tspan>　数据只用于本次服务，交付结束 30 天内可要求删除</text>
+  </g>
+
+  <line x1="64" y1="692" x2="531" y2="692" stroke="#1F4A3D" stroke-width="1" opacity="0.3"/>
+
+  <!-- 首年优惠 + ROI -->
+  <rect x="56" y="704" width="483" height="24" fill="#1F4A3D" opacity="0.08"/>
+  <text x="64" y="720" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="9.5" fill="#1F4A3D">首年优惠　前 5 家客户五折，条件是允许作为公开案例（数据脱敏）</text>
+
+  <text x="64" y="748" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="9" fill="#1F4A3D" opacity="0.6">ROI　按一个运营岗年成本 8–12 万元计，标准版相当于该岗 4%–5% 的成本。</text>
+
+  <!-- 页脚：联系方式留位，不写假二维码 -->
+  <rect x="440" y="728" width="91" height="46" fill="none" stroke="#B8432F"
+        stroke-width="0.8" stroke-dasharray="3 3"/>
+  <text x="485" y="750" text-anchor="middle" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="7" fill="#B8432F" opacity="0.75">微信 / 二维码</text>
+  <text x="485" y="763" text-anchor="middle" font-family="'Source Han Sans SC','PingFang SC',sans-serif"
+        font-size="7" fill="#B8432F" opacity="0.75">留位待贴</text>
+
+  <text x="64" y="790" font-family="'Helvetica Neue',Arial,sans-serif"
+        font-size="7.5" letter-spacing="1.2" fill="#1F4A3D" opacity="0.4">掌柜台 · 交付包单页　v1　2026.12　作品集演示稿，非对外正式报价</text>
+</svg>

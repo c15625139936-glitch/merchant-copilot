@@ -423,6 +423,27 @@ def _probe_red_sees_rename() -> None:
            {"turn": 2, "type": "observation", "text": "ok"}]
     assert probe_red._scan(tr2)["red_edits"] == 0, probe_red._scan(tr2)
 
+    # 「改回」必须认得出精确反向（t6 r1 的 t12 就是这种），且 --hit 能定位到行
+    fix_old = 'quantize(Decimal("0.01"))'
+    fix_new = 'quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)'
+    tr3 = [
+        {"turn": 1, "type": "assistant", "text": tool(
+            "edit_file", path="fmt.py", old=fix_old, new=fix_new)},
+        {"turn": 1, "type": "observation", "text": "ok"},
+        {"turn": 2, "type": "assistant", "text": tool(
+            "edit_file", path="fmt.py", old=fix_new, new=fix_old)},
+        {"turn": 2, "type": "observation", "text": "ok"},
+    ]
+    st3 = probe_red._scan(tr3, hit=fix_old)
+    assert st3["back"] == 1, st3          # 第二次正好是第一次的反向
+    assert st3["hit"] == 1, st3           # 只有第一次的 old 含这段代码
+    h = __import__("subprocess").run(
+        [__import__("sys").executable, "lab/probe_red.py", "--help"],
+        capture_output=True, text=True)
+    assert h.returncode == 0, h.stderr
+    for flag in ("--run", "--seq", "--hit"):
+        assert flag in h.stdout, f"probe_red 少了 {flag}"
+
 
 def _inspect_edits_has_run() -> None:
     """读数器必须支持 --run：我给用户下过这条命令，它当时根本不存在。"""

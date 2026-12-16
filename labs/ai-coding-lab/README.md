@@ -24,7 +24,7 @@ ai-coding-lab/
 │   ├── rescan.py           # 只读归档重算归因表：读数可疑时不重跑，对着 trace 复核
 │   ├── probe_loops.py      # P2 读数器：从归档里量打转（振荡/套娃/改在不会被执行的文件上）
 │   ├── probe_context.py    # P2 读数器：上下文预算在哪一轮被撑破（字符 vs token）
-│   ├── probe_red.py        # P2 读数器：红灯之后它选了什么动作（缩小/扩大/改签名/撤销/换靶/未读就改）
+│   ├── probe_red.py        # P2 读数器：红灯后的动作 + 逐轮时间线 + 精确"改回" + 碰没碰到某段代码
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
 │   └── tasks.json          # 4 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
@@ -83,9 +83,11 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
 - **红灯之后干了什么，也能只靠归档数出来**：
   `python lab/probe_red.py --task t6_report --arm best`。它按轮次对齐
   「上一次 `run_tests` 是红还是绿」和「这一轮动了什么」，给红后每个动作打一个类
-  （缩小 / 扩大 / 改签名 / 撤销 / 换靶 / 未读就改）。**这条比"它有没有看到红灯"更接近
-  瓶颈**：t6 的 r1 在红后第 2 个动作就把 `fmt_money` 改名成 `format_currency`，
-  撤销一次之后又原样写回去 —— 信号它收到了，是红灯没改变它下一步的选择。
+  （缩小 / 扩大 / 改签名 / 撤销 / 换靶 / 未读就改）。
+  `--seq` 打逐轮时间线（读什么 / 改哪行 / 这次跑测试红还是绿 / 跑的是哪个路径），
+  `--hit "<一段代码>"` 数「这次编辑碰没碰到这段代码」——**判断它改的是 bug 行还是隔壁行，
+  靠这个，不靠肉眼认引号**。`改回` 列是**精确反向**（某次提交正好等于之前某次提交的逆），
+  比"组"严：撤了又不叫 undo 的那种，只有它能抓到。
 - **读数可疑时先 `rescan`，不要重跑**：
   `.venv/bin/python lab/rescan.py --task t6_report`。它只读 `traces/` 与
   `results.jsonl`，用同一套口径重算，几秒出表。**trace 是原始证据，

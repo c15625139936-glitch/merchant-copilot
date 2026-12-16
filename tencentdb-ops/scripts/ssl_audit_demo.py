@@ -125,24 +125,33 @@ def main():
         cli_version = subprocess.run([shutil.which("mysql"), "--version"],
                                      capture_output=True, text=True).stdout.strip()
     plain_rejected, plain_flag, plain_rc, plain_out = False, "", None, ""
+    denied_2061 = denied_3159 = False
     attempts = []
-    for flags in (["--ssl-mode=DISABLED"], ["--ssl=0"], ["--skip-ssl"]):
+    # 两步分开测，才能看出是「客户端不给连」还是「服务端不让连」：
+    #   A 只关 TLS            → caching_sha2_password 在客户端就报 2061
+    #   B 关 TLS + 允许公钥交换 → 认证能走下去，才轮到服务端 REQUIRE SSL 报 3159
+    for flags in (["--ssl-mode=DISABLED"], ["--ssl-mode=DISABLED", "--get-server-public-key"]):
         r = run_cli(args, "app_ssl", "App_ssl#2026", "SELECT COUNT(*) FROM orders", flags)
         if r is None:
             plain_out = "（没找到 mysql 客户端，跳过该条）"
             break
         rc, out = r
         low = out.lower()
-        hit = rc != 0 and ("3159" in out or "secure transport" in low or "ssl connection is required" in low)
-        attempts.append((flags[0], rc, out))
-        if hit:
-            plain_rejected, plain_flag, plain_rc, plain_out = True, flags[0], rc, out
+        attempts.append((" ".join(flags), rc, out))
+        plain_flag, plain_rc, plain_out = " ".join(flags), rc, out
+        if "2061" in out or "requires secure connection" in low:
+            denied_2061 = True
+        if "3159" in out or "secure transport are prohibited" in low:
+            denied_3159 = True
+        if denied_3159:
             break
-        plain_flag, plain_rc, plain_out = flags[0], rc, out
+    plain_rejected = denied_3159
     print(f"  客户端：{cli_version or '未找到 mysql'}")
     for flag, rc, out in attempts:
-        print(f"    试 {flag} → rc={rc}　{out[:90].replace(chr(10), ' ')}")
-    print(f"  强制明文（{plain_flag or '—'}）：{'被拒 3159' if plain_rejected else '未按预期被拒'}")
+        msg = " ".join(out.split())[:110]
+        print(f"    试 {flag} → rc={rc}　{msg}")
+    print(f"  强制明文：客户端层拦截 2061 = {'是' if denied_2061 else '否'}；"
+          f"服务端层拦截 3159 = {'是' if denied_3159 else '否'}")
 
     # 2) 带 CA：pymysql 显式加载服务端 CA
     tls_ok, tls_err, cipher, version = False, "", "", ""
@@ -208,12 +217,12 @@ def main():
     root.close()
 
     # ---------------- 报告 ----------------
-    checks = int(plain_rejected) + int(tls_ok)
+    checks = int(denied_2061) + int(denied_3159) + int(tls_ok)
     lines = [
         "# 加密与审计 · 本地实测", "",
         f"- 实例：`{args.host}:{args.port}`　库 `{args.db}`",
         f"- 实测时间：{time.strftime('%Y-%m-%d %H:%M')}　耗时 {int(time.time() - t0)} 秒",
-        f"- 结果：加密两条判据 **{checks}/2 通过**", "",
+        f"- 结果：加密三条判据 **{checks}/3 通过**", "",
         "## 一、传输加密（TLS）", "",
         "| 项 | 值 |", "| --- | --- |",
         f"| `have_ssl` | `{have_ssl}`（**MySQL 8.4 已移除该变量**，8.0.26 起弃用；判可用性看 `ssl_ca`） |",
@@ -225,19 +234,25 @@ def main():
         f"| 服务端记录的加密要求 | `ssl_type='{ssl_type}'`（`ANY` = REQUIRE SSL 已生效） |",
         "", "| 账号 `app_ssl`（REQUIRE SSL）的连接方式 | 结果 |",
         "| --- | --- |",
-        f"| 强制明文 `{plain_flag or '（客户端不可用）'}` | {'**被拒 3159**' if plain_rejected else '未按预期被拒（客户端 ' + (cli_version or '—') + '）'} |",
+        f"| 明文 `--ssl-mode=DISABLED` | {'**客户端拦下 2061**' if denied_2061 else '未按预期报错'}（caching_sha2_password 要求安全通道） |",
+        f"| 明文 + `--get-server-public-key` | {'**服务端拦下 3159**' if denied_3159 else '未按预期报错'}（REQUIRE SSL 生效） |",
         f"| pymysql 显式带 CA | {'**通过**，套件 ' + cipher if tls_ok else '失败 ' + tls_err} |",
         "", f"协商到的 TLS 版本：`{version or '—'}`", "",
-        "三条要点：", "",
-        "1. MySQL 8 初始化时会**自动生成自签证书**（datadir 里的 `ca.pem` / `server-cert.pem`），"
+        "四条要点：", "",
+        "1. **明文被拒有两道闸，报错码不同、含义完全不同**：`2061` 是客户端层的——"
+        "`caching_sha2_password` 认证必须先有安全通道（TLS 或 RSA 公钥交换），关掉 TLS 后客户端自己就不干了，"
+        "request 根本没发到服务端；加 `--get-server-public-key` 让它走 RSA，认证通过后才轮到服务端 "
+        "`REQUIRE SSL` 报 `3159 Connections using insecure transport are prohibited`。"
+        "**排查时说“连不上”之前，先分清是哪一层拒的**。",
+        "2. MySQL 8 初始化时会**自动生成自签证书**（datadir 里的 `ca.pem` / `server-cert.pem`），"
         "所以“开 SSL”在自建环境里几乎是零成本的；云上则要下载控制台签发的 CA。",
-        "2. **强制加密有两层开关**：全局 `require_secure_transport=ON` 要求所有连接加密（一刀切，容易打断老应用），"
+        "3. **强制加密有两层开关**：全局 `require_secure_transport=ON` 要求所有连接加密（一刀切，容易打断老应用），"
         "账号级 `REQUIRE SSL` 只卡某个账号（推荐，可灰度）。生产上先给应用账号加 REQUIRE SSL，观察一段时间再考虑全局。",
-        "3. 自签证书的 CN 是 `MySQL_Server_..._Auto_Generated_...`，**主机名校验必然失败**，客户端要么关 `check_hostname`，"
+        "4. 自签证书的 CN 是 `MySQL_Server_..._Auto_Generated_...`，**主机名校验必然失败**，客户端要么关 `check_hostname`，"
         "要么用带正确 SAN 的证书。云上那份 CA 签发的证书能正常校验——这就是“自签只适合内网/测试”的具体原因。", "",
-        "> 两个 8.x 的坑记一下：`have_ssl` 在 8.4 已移除（跟 `SHOW MASTER STATUS` 同类）；"
-        "而「明文被拒」只能靠 CLI 的 `--ssl-mode=DISABLED` 验证，因为主流客户端库默认就协商 TLS，"
-        "用 Python 库测永远看到“已加密”。", "",
+        f"> 客户端：`{cli_version or '—'}`。三个 8.x 的坑记一下：`have_ssl` 在 8.4 已移除（跟 `SHOW MASTER STATUS` 同类）；"
+        "`ssl_ca` 只存文件名、真实路径要拼 `datadir`；「明文被拒」只能用 CLI 的 `--ssl-mode=DISABLED` 验证，"
+        "因为主流客户端库默认就协商 TLS，用 Python 库测永远看到“已加密”。", "",
         "## 二、审计（谁在什么时候做了什么）", "",
         f"临时开启 `general_log`（`log_output=TABLE`）期间，`mysql.general_log` 共落 **{gl_lines:,}** 行。"
         "以下是最近 8 条（已滤掉审计自身的开关语句）：", "",
@@ -285,7 +300,7 @@ def main():
     with open(args.out, "w", encoding="utf-8") as f:
         f.write("\n".join(lines))
     print(f"报告已写：{args.out}")
-    if checks != 2:
+    if checks != 3:
         sys.exit(1)
 
 

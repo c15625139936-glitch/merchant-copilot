@@ -136,26 +136,45 @@ def breakdown(r, db, workers=50):
     }
 
 
-# ---------- 雪崩：大批 key 同时过期 ----------
+# ---------- 雪崩：大批 key 同时过期（实测，不是推算） ----------
 
-def avalanche(r, n=500):
+def avalanche(r, n=500, wait=2.2):
+    """两组 key 都用 2 秒级的短 TTL，等 2.2 秒后再并发读，
+    数「有多少个读到了空」——那就是这一刻会打到后端的请求数。"""
+    key_a = "sku:avalanche:%d"
+    key_b = "sku:rand:%d"
+
+    # A 组：统一 TTL=2 秒，到点一起失效
     pipe = r.pipeline()
     for i in range(n):
-        pipe.setex(f"sku:avalanche:{i}", 60, "v")     # 统一 TTL：60 秒后一起死
-    pipe.execute()
-    fixed_expire = 60
-
-    pipe = r.pipeline()
+        pipe.setex(key_a % i, 2, "v")
     for i in range(n):
-        pipe.setex(f"sku:rand:{i}", random.randint(240, 360), "v")   # TTL 打散
+        pipe.setex(key_b % i, random.randint(2, 240), "v")   # B 组：TTL 打散 2–240 秒
     pipe.execute()
+
+    print(f"  等 {wait}s 让短 TTL 的 key 到期 ...")
+    time.sleep(wait)
+
+    def miss(key):
+        return 0 if r.get(key) is not None else 1
+
+    with ThreadPoolExecutor(max_workers=50) as pool:
+        t0 = time.time()
+        miss_a = sum(pool.map(lambda i: miss(key_a % i), range(n)))
+        cost_a = time.time() - t0
+        t0 = time.time()
+        miss_b = sum(pool.map(lambda i: miss(key_b % i), range(n)))
+        cost_b = time.time() - t0
+
+    r.delete(*[key_a % i for i in range(n)], *[key_b % i for i in range(n)])
 
     return {
-        "title": "缓存雪崩：TTL 是否打散",
+        "title": "缓存雪崩：同一时刻有多少 key 失效",
         "n": n,
-        "without": (float(fixed_expire), n),          # 60 秒时同时失效 n 个 key
-        "with": (float(300), 1),                      # 均匀分布后，任一时刻约 1 个/秒
-        "fix": "TTL 加随机抖动（基准 + 0~120 秒），再叠加多级缓存或热点永不过期 + 逻辑过期。",
+        "without": (cost_a, miss_a),
+        "with": (cost_b, miss_b),
+        "fix": "TTL 加随机抖动（基准 + 0~120 秒），让失效点错开；再叠加多级缓存与熔断降级。"
+               f"实测：统一 TTL 时 {miss_a}/{n} 个 key 在同一刻失效；打散后只有 {miss_b}/{n} 个。",
     }
 
 
@@ -165,6 +184,7 @@ def md(results) -> str:
         "",
         f"- 后端模拟延时：{DB_LATENCY_MS} ms",
         f"- 时间：{time.strftime('%Y-%m-%d %H:%M:%S')}",
+        "- 三组数字都是实测：穿透/击穿数的是「模拟后端的调用次数」，雪崩数的是「同一时刻读到空的 key 个数」",
         "",
         "| 问题 | 并发/请求量 | 无防护耗时 | 无防护回源次数 | 有防护耗时 | 有防护回源次数 |",
         "| --- | ---: | ---: | ---: | ---: | ---: |",

@@ -47,5 +47,10 @@ outbox/
 
 # 品牌与界面导出物不入库（体积与版权），只留简报与验收记录
 brand/exports/
-ui/exports/
+# 注意：目录写成 ui/exports/ 会让下面的白名单失效——git 不会重新包含被排除目录里的文件。
+# 所以这里排除的是「目录里的所有文件」，再逐个放行需要入库的那几个。
+ui/exports/*
+!ui/exports/.gitkeep
 !ui/exports/credits-log.md
+# 三页主图入库存档（作品集与 README 引用），其余导出图不入库
+!ui/exports/ui-*.png

@@ -98,7 +98,7 @@ Ardot 画布上的红色数字角标（协作评论标记）会被一起导出�
 | `ui-01-report-mobile.png` 移动端一版 | **砍掉** | 五档横排在 390 宽上要重排成纵向堆叠，等于重做一页。收益（证明响应式）远小于成本，不如把这三页讲透 |
 | `credits-log.md` 每页 Credits | 记不了 | Ardot 只显示总余额、不提供单页扣费明细。见该文件说明 |
 
-**导出后放哪**：直接进 `ui/exports/`，PNG 体积大不要紧，`.gitignore` 里已经排除 `brand/exports/`，`ui/exports/` 是入库的（作品集需要这几张图）。
+**导出后放哪**：直接进 `ui/exports/`，**文件名必须以 `ui-` 开头且为 `.png`**（如 `ui-01-report.png`），这一档才入库；其余导出图（局部截图、临时渲染）按 `.gitignore` 排除。`.gitignore` 已修好：原来写 `ui/exports/` 会把整个目录排除，目录里的白名单文件不会被重新包含——这是 git 的已知行为，和早前 `*.csv` 挡住 `playbook/plays.csv` 是同一类坑。
 
 ## 验收标准
 

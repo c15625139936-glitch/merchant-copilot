@@ -146,22 +146,27 @@ def main():
             denied_1045 = True
     plain_rejected = denied_1045
 
-    # C 全局闸：临时打开，明文应被 3159 拦；本脚本自己的 root 连接是加密的，不受影响
+    # C 全局闸：临时打开。注意账号级 REQUIRE SSL 先一步拦下（只报 1045），
+    #   所以这条必须换一个不要求 SSL 的账号测 —— 这里用 root 明文连（root 无 REQUIRE SSL，
+    #   且空密码不涉及 RSA 交换），能挡住它的只可能是全局开关。
+    #   本脚本自己的 root 连接是加密的，临时打开不影响它。
     denied_3159 = False
-    if denied_1045:
-        try:
-            with root.cursor() as cur:
-                cur.execute("SET GLOBAL require_secure_transport=ON")
-            r = run_cli(args, "app_ssl", "App_ssl#2026", "SELECT 1",
-                        ["--ssl-mode=DISABLED", "--get-server-public-key"])
-            if r:
-                rc, out = r
-                attempts.append(("全局 require_secure_transport=ON", rc, out))
-                low = out.lower()
-                denied_3159 = ("3159" in out or "secure transport are prohibited" in low)
-        finally:
-            with root.cursor() as cur:
-                cur.execute(f"SET GLOBAL require_secure_transport={require_secure or 'OFF'}")
+    rt_now = None
+    try:
+        with root.cursor() as cur:
+            cur.execute("SET GLOBAL require_secure_transport=ON")
+            cur.execute("SELECT @@global.require_secure_transport")
+            rt_now = cur.fetchone()[0]
+        r = run_cli(args, "root", "", "SELECT 1", ["--ssl-mode=DISABLED"])
+        if r:
+            rc, out = r
+            attempts.append((f"全局 require_secure_transport={rt_now}（root 明文）", rc, out))
+            low = out.lower()
+            denied_3159 = ("3159" in out or "secure transport are prohibited" in low
+                           or "insecure transport" in low)
+    finally:
+        with root.cursor() as cur:
+            cur.execute(f"SET GLOBAL require_secure_transport={require_secure or 'OFF'}")
 
     print(f"  客户端：{cli_version or '未找到 mysql'}")
     for flag, rc, out in attempts:

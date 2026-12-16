@@ -68,6 +68,45 @@ def _executed(trace):
     return seen
 
 
+def _undo_quality(trace):
+    """撤销的质量：它撤掉的是绿的吗？撤完是不是又改回去？
+
+    46 次撤销里如果有相当一部分发生在"上一次 run_tests 是 exit=0"之后，
+    那它撤掉的就是**已经通过的修复**——这正是二十轮 r5 那条死链的核心动作，
+    也是"白烧轮数"最直接的证据。
+    """
+    last_exit = None
+    green_undo = 0
+    redo_after_undo = 0
+    undid = {}
+    for t in trace:
+        if not isinstance(t, dict):
+            continue
+        typ = t.get("type")
+        if typ == "observation":
+            m = re.search(r"exit=(\d+)", t.get("text") or "")
+            if m:
+                last_exit = int(m.group(1))
+            continue
+        if typ != "assistant":
+            continue
+        for m in TOOL.finditer(t.get("text") or ""):
+            try:
+                obj = json.loads(m.group(1))
+            except (json.JSONDecodeError, ValueError):
+                continue
+            name, args = obj.get("name"), (obj.get("args") or {})
+            path = Path(str(args.get("path", ""))).name
+            if name == "undo_edit":
+                if last_exit == 0:
+                    green_undo += 1
+                undid[path] = undid.get(path, 0) + 1
+            elif name in ("edit_file", "write_file") and undid.get(path):
+                redo_after_undo += 1
+                undid[path] -= 1        # 一撤一改算一对，别重复计
+    return green_undo, redo_after_undo
+
+
 def _stats(trace):
     calls = _calls(trace)
     edits = [(turn, a) for turn, n, a in calls if n in ("edit_file", "write_file")]
@@ -106,7 +145,10 @@ def _stats(trace):
         blind = sum(1 for f in touched if f not in executed)
     else:
         blind = None                            # 无从判断，不许记 0
+    green_undo, redo = _undo_quality(trace)
     return {
+        "green_undo": green_undo,
+        "redo": redo,
         "turns": max((t.get("turn", 0) for t in trace if isinstance(t, dict)), default=0),
         "edits": len(edits),
         "paths": len(touched),
@@ -164,13 +206,13 @@ def main() -> int:
         rows = sorted(rows, key=lambda r: -(r["oscill"] * 3 + r["nest"]))[:args.top]
 
     print(f"{'任务':<13}{'臂':<10}{'局':>4}{'轮':>5}{'编辑':>5}{'文件':>5}"
-          f"{'撤销':>5}{'组':>4}{'套娃':>5}{'改空':>5}{'执行文件':>8}")
-    print("-" * 78)
+          f"{'撤销':>5}{'撤绿':>5}{'撤后再改':>8}{'组':>4}{'套娃':>5}{'改空':>5}{'执行文件':>8}")
+    print("-" * 92)
     for r in sorted(rows, key=lambda r: (r["task"], r["arm"], r["run"])):
         blind = "n/a" if r["blind"] is None else str(r["blind"])
         print(f"{r['task']:<13}{r['arm']:<10}{r['run']:>4}{r['turns']:>5}{r['edits']:>5}"
-              f"{r['paths']:>5}{r['undo']:>5}{r['oscill']:>4}{r['nest']:>5}"
-              f"{blind:>5}{r['exec']:>8}")
+              f"{r['paths']:>5}{r['undo']:>5}{r['green_undo']:>5}{r['redo']:>8}"
+              f"{r['oscill']:>4}{r['nest']:>5}{blind:>5}{r['exec']:>8}")
 
     n = len(rows)
     judged = [r for r in rows if r["blind"] is not None]
@@ -181,6 +223,9 @@ def main() -> int:
           f"（可判断的 {len(judged)} 局）")
     print(f"  振荡合计 {sum(r['oscill'] for r in rows)} 次，套娃合计 {sum(r['nest'] for r in rows)} 次，"
           f"撤销合计 {sum(r['undo'] for r in rows)} 次")
+    print(f"  其中「撤绿」（撤销前最近一次测试是 exit=0，即撤掉了通过的修复）"
+          f"{sum(r['green_undo'] for r in rows)} 次；「撤后再改」"
+          f"{sum(r['redo'] for r in rows)} 次")
     print("\n读法：'组'>0 = 把刚才的修改改了回来；'套娃'>0 = 同一行反复往外叠；")
     print("      '改空'=编辑过但从不被执行的文件数，n/a 表示这局没有任何执行路径可对账（不许当 0）。")
     return 0

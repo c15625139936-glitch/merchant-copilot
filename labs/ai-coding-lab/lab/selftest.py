@@ -223,7 +223,8 @@ def _fixture_pristine() -> None:
     junk = [p for p in (HERE.parent / "fixtures").rglob("*")
             if p.name in ("__pycache__", ".pytest_cache") or p.suffix == ".pyc"]
     assert not junk, (f"靶场里有 {len(junk)} 个生成物，先清：\n"
-                      "  find fixtures -name __pycache__ -prune -exec rm -rf {} +")
+                      "  find fixtures \\( -name __pycache__ -o -name .pytest_cache -o -name '*.pyc' \\) "
+                      "-prune -exec rm -rf {} +")
 
 
 def _code_fp_stable() -> None:
@@ -272,8 +273,13 @@ def _disk_full_aborts_batch() -> None:
     class R:
         returncode = 3
 
+    orig = (arms.preflight, arms.power_state, arms.stale_runs, arms.subprocess.run)
     arms.preflight = lambda *a, **k: []          # 跳过网络/磁盘预检
     arms.power_state = lambda: "?"              # 跳过电源提示
+    # 必须连 stale_runs 一起屏蔽：它读的是工作区真实的 results.jsonl。
+    # 2026-12-16 在用户机器上就是因为这条没屏蔽，本项报"退出码 3 实际 2"——
+    # 沙箱里没有那个文件所以是绿的，两边结论相反。
+    arms.stale_runs = lambda *a, **k: []
     arms.subprocess.run = lambda cmd, **k: (calls.append(cmd), R())[1]
     old_argv = sys.argv
     sys.argv = ["arms.py", "--arms", "best,nonoop", "--runs", "1", "--task", "t6_report"]
@@ -283,6 +289,10 @@ def _disk_full_aborts_batch() -> None:
             rc = arms.main()
     finally:
         sys.argv = old_argv
+        # 打完补丁必须还回去：这四项是模块级状态，留着会让后面的自检项
+        # 看见被猴子补丁过的 arms（第 14 项就这么被前一项的 stale_runs 顶掉了）。
+        (arms.preflight, arms.power_state,
+         arms.stale_runs, arms.subprocess.run) = orig
     assert rc == 3, f"退出码 3 应原样传出，实际 {rc}"
     ran = [c for c in calls if any("evalrun.py" in str(x) for x in c)]
     assert len(ran) == 1, f"第一臂写盘失败后仍跑了 {len(ran)} 个臂"

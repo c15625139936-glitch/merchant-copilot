@@ -111,18 +111,38 @@ def main():
         cur.execute("CREATE USER 'app_ssl'@'127.0.0.1' IDENTIFIED BY 'App_ssl#2026' REQUIRE SSL")
         cur.execute("GRANT SELECT ON merchant_ops.* TO 'app_ssl'@'127.0.0.1'")
         cur.execute("FLUSH PRIVILEGES")
-    print("  已建 REQUIRE SSL 账号 app_ssl")
+        # 服务端确认 REQUIRE SSL 真的落到账号上了（ssl_type=ANY 才算生效）
+        cur.execute("SELECT ssl_type FROM mysql.user WHERE user='app_ssl' AND host='127.0.0.1'")
+        ssl_type = (cur.fetchone() or [""])[0]
+    print(f"  已建 REQUIRE SSL 账号 app_ssl（服务端 ssl_type='{ssl_type}'）")
+    if ssl_type.upper() not in ("ANY", "X509", "SPECIFIED"):
+        print("  ⚠️ 服务端没记录加密要求，后面的‘明文被拒’不可能成功")
 
     # 1) 强制明文：必须用 CLI，客户端库默认会协商 TLS
-    plain_rejected, plain_rc, plain_out = False, None, ""
-    r = run_cli(args, "app_ssl", "App_ssl#2026", "SELECT COUNT(*) FROM orders",
-                ["--ssl-mode=DISABLED"])
-    if r is None:
-        plain_out = "（没找到 mysql 客户端，跳过该条）"
-    else:
-        plain_rc, plain_out = r
-        plain_rejected = plain_rc != 0 and ("3159" in plain_out or "secure transport" in plain_out.lower())
-    print(f"  强制明文（mysql --ssl-mode=DISABLED）：{'被拒 3159' if plain_rejected else '未按预期被拒'}")
+    #    不同客户端认的参数名不一样，逐个试：MySQL 8 认 --ssl-mode，MariaDB 认 --ssl=0
+    cli_version = ""
+    if shutil.which("mysql"):
+        cli_version = subprocess.run([shutil.which("mysql"), "--version"],
+                                     capture_output=True, text=True).stdout.strip()
+    plain_rejected, plain_flag, plain_rc, plain_out = False, "", None, ""
+    attempts = []
+    for flags in (["--ssl-mode=DISABLED"], ["--ssl=0"], ["--skip-ssl"]):
+        r = run_cli(args, "app_ssl", "App_ssl#2026", "SELECT COUNT(*) FROM orders", flags)
+        if r is None:
+            plain_out = "（没找到 mysql 客户端，跳过该条）"
+            break
+        rc, out = r
+        low = out.lower()
+        hit = rc != 0 and ("3159" in out or "secure transport" in low or "ssl connection is required" in low)
+        attempts.append((flags[0], rc, out))
+        if hit:
+            plain_rejected, plain_flag, plain_rc, plain_out = True, flags[0], rc, out
+            break
+        plain_flag, plain_rc, plain_out = flags[0], rc, out
+    print(f"  客户端：{cli_version or '未找到 mysql'}")
+    for flag, rc, out in attempts:
+        print(f"    试 {flag} → rc={rc}　{out[:90].replace(chr(10), ' ')}")
+    print(f"  强制明文（{plain_flag or '—'}）：{'被拒 3159' if plain_rejected else '未按预期被拒'}")
 
     # 2) 带 CA：pymysql 显式加载服务端 CA
     tls_ok, tls_err, cipher, version = False, "", "", ""
@@ -202,9 +222,10 @@ def main():
         f"| `ssl_cert` | `{ssl_cert}` |",
         f"| `require_secure_transport` | `{require_secure}`（关＝全局不强制，靠账号级 REQUIRE SSL 卡） |",
         f"| root 自身连接的套件 | `{root_cipher or '未加密'}` — **客户端库默认就会协商 TLS** |",
+        f"| 服务端记录的加密要求 | `ssl_type='{ssl_type}'`（`ANY` = REQUIRE SSL 已生效） |",
         "", "| 账号 `app_ssl`（REQUIRE SSL）的连接方式 | 结果 |",
         "| --- | --- |",
-        f"| 强制明文 `mysql --ssl-mode=DISABLED` | {'**被拒 3159**' if plain_rejected else '未按预期被拒'} |",
+        f"| 强制明文 `{plain_flag or '（客户端不可用）'}` | {'**被拒 3159**' if plain_rejected else '未按预期被拒（客户端 ' + (cli_version or '—') + '）'} |",
         f"| pymysql 显式带 CA | {'**通过**，套件 ' + cipher if tls_ok else '失败 ' + tls_err} |",
         "", f"协商到的 TLS 版本：`{version or '—'}`", "",
         "三条要点：", "",

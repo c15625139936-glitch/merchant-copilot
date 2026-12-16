@@ -297,6 +297,7 @@ class Agent:
     def __init__(self, root, model="qwen2.5-coder:7b-instruct",
                  base_url="http://127.0.0.1:11434/v1", api_key="ollama",
                  max_turns=24, budget=24000, verbose=True, target_test=None,
+                 anchor=True,
                  native=False, repo_map=False, stack=False,
                  exec_trace=True, read_gate=False,
                  offpath=False, exec_first=True, noop_gate=True):
@@ -304,7 +305,8 @@ class Agent:
         self.root = Path(root).resolve()
         self.tools = Tools(self.root, stack=stack, exec_trace=exec_trace,
                      read_gate=read_gate, offpath=offpath,
-                     exec_first=exec_first, noop_gate=noop_gate)
+                     exec_first=exec_first, noop_gate=noop_gate,
+                     target_test=target_test, anchor=anchor)
         self.model = model
         # 超时是必须的：openai 客户端默认 600 秒/次、重试 2 次，Ollama 一旦卡住
         # 单个回合就能吃掉 30 分钟，24 轮 = 12 小时。这批实验最贵的东西是用户的
@@ -546,6 +548,13 @@ class Agent:
                     last_sig = sig
                     t_obs = time.time()
                     obs = self.dispatch(spec)
+                    # 撤回把文件退回了上一个状态，"这个调用你试过"就不再成立。
+                    # r5 实况：t5 撤销了正确的 fmt.py 修复，t14 又想把同一行改回来，
+                    # 被"和你在第 3 轮发出的完全一样"拦下，还劝它换个实现结构——
+                    # 拦掉的恰恰是唯一正确的动作。撤回之后要重新给一次机会。
+                    if obs.startswith("OK: 已撤回"):
+                        seen_calls.clear()
+                        last_sig = None
                     pending = time.time() - t_obs
                     if note:
                         obs = f"{obs}\n{note}"
@@ -560,16 +569,12 @@ class Agent:
                                     + ("现在停止调用工具，直接回一句话收工。"
                                        if self.native else
                                        "现在就输出 <final>done</final> 收工。"))
+                        # 跑错测试文件的提醒已经下沉到 tools.run_tests 里了，
+                        # 而且放在返回内容的**最前面**（原来是 append 在这里，
+                        # 排在一大段红灯之后，r5 里它就在那儿但没起作用）。
+                        # 这里不再重复一遍，避免同一句话出现两次、反而稀释掉。
                         elif tried.endswith(".py") and tried != self.target_test:
-                            obs += (f"\n\n⚠ 你跑的是 {tried}，但本任务的目标测试是 "
-                                    f"{self.target_test}。修别的文件不是这个任务要做的事。")
-                            # 光说"你跑错了"它不听：t6 里这条警告出现过，它下一轮
-                            # 直接 undo 走了。把目标测试的真实输出端过去，它才有东西可看。
-                            # 限定两次，免得变成替它无限跑测试。
-                            if wrong_runs < 2:
-                                wrong_runs += 1
-                                obs += ("\n我替你把目标测试跑了一遍，这才是你要弄绿的：\n"
-                                        + clip(self.tools.run_tests(self.target_test), 1200))
+                            pass
                     if name in ("read_file", "search"):
                         reads[sig] = reads.get(sig, 0) + 1
                         if reads[sig] >= 3:

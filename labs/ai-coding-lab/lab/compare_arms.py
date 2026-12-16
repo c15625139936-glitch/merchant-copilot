@@ -47,7 +47,7 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
     keys = sorted(by, key=lambda k: (k[0], order.get(k[1], 99), k[1]))
 
     print(f"{'任务':<14}{'臂':<10}{'n':>3}{'通过':>6}{'区间':>13}"
-          f"{'轮数中位/最大':>14}{'fmt.py':>8}{'money':>7}{'闸拦':>6}{'│空改':>6}{'提醒':>6}")
+          f"{'轮数中位/最大':>14}{'fmt.py':>8}{'money':>7}{'闸拦':>6}{'│空改':>6}{'跑错':>6}{'提醒':>6}")
     print("-" * 102)
     for k in keys:
         g = by[k]
@@ -65,8 +65,12 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
         gate = sum(r.get("gate_block", 0) for r in g)
         noop = sum((r.get("gate_detail") or {}).get("noop", 0) for r in g)
         offp = sum(r.get("offpath_hit", 0) for r in g)
+        # 跑错测试文件：它跑的是别的任务的测试（两端断言长得几乎一样），
+        # 于是红灯被当成"我的修改失败"。r5 的整条死链就起于此。
+        offr = sum(r.get("offtarget", 0) for r in g)
         print(f"{k[0]:<14}{k[1]:<10}{n:>3}{ok:>6}{f'{lo:.0%}-{hi:.0%}':>13}"
-              f"{f'{med:g} / {mx}':>14}{nf:>6}/{n}{nmon:>5}/{n}{gate:>6}{noop:>6}{offp:>6}")
+              f"{f'{med:g} / {mx}':>14}{nf:>6}/{n}{nmon:>5}/{n}"
+              f"{gate:>6}{noop:>6}{offr:>6}{offp:>6}")
 
     # 电源混用时要单独说一句：轮数可以比，秒/轮不能比。
     pset = {r.get("power") for k in keys for r in by[k]}

@@ -32,6 +32,10 @@ PRESETS: dict[str, tuple[list[str], str]] = {
         [],
         "默认即最优组合：执行路径 + 放在断言之【前】（t6 到访 85%、轮数中位 8）",
     ),
+    "noanchor": (
+        ["--no-anchor"],
+        "−anchor（比 best 少：跑错测试文件时照样把别人的红灯算成你的失败）——上一批的行为",
+    ),
     "nonoop": (
         ["--no-noop-gate"],
         "−noop（比 best 少：允许只改引号的编辑落地）——它等价于上一批的 first 臂",

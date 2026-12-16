@@ -48,6 +48,11 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
 - **② 演练** 用假模型（monkeypatch `Agent.chat`）在临时副本里跑两幕：`best` 该 PASS、
   `nonoop` 该 FAIL，顺带验归因表与 `inspect_edits` 读得出归档。**模型一行没调**，
   但判分、闸、执行路径、`traces/` 归档全走了一遍真代码。
+- **`run_tests` 是锚在任务目标上的**：跑 `tests/` 或目标测试正常；跑**别的**测试文件时，
+  返回会以"⚠ 这不是本任务的目标测试"开头，并先把目标测试的真实结果摆出来，再附那个文件的原样输出。
+  原因见 RESULTS 二十轮：仓库里有几个 bug 的断言几乎一样（都是 `0.12 == 0.13`），
+  r5 就是跑错了文件、看到同样可信的红灯、然后把已经改对的修复 undo 掉了。
+  `--no-anchor` 可复现旧行为。
 - **读数可疑时先 `rescan`，不要重跑**：
   `.venv/bin/python lab/rescan.py --task t6_report`。它只读 `traces/` 与
   `results.jsonl`，用同一套口径重算，几秒出表。**trace 是原始证据，

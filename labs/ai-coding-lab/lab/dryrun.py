@@ -81,6 +81,19 @@ SCRIPT2 = [
 ]
 
 
+# 幕三：改对 → 撤回 → 再把同一行改回来。第 5 轮那个"和你在第 3 轮发出的完全一样"
+# 的闸必须忘掉旧账：撤回改变了文件状态，"你试过这个"不再成立。
+# r5 就是被这道闸拦掉了唯一正确的动作。
+SCRIPT3 = [
+    turn("read_file", path="fmt.py"),
+    turn("edit_file", **EDIT_REAL),
+    turn("undo_edit", path="fmt.py"),
+    turn("edit_file", **EDIT_REAL),
+    turn("run_tests", path="tests/test_report.py"),
+    "<final>done</final>",
+]
+
+
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="dryrun_"))
     proj = tmp / "proj"
@@ -119,6 +132,10 @@ def main() -> int:
 
         # 闸必须"拦过"，而且必须被数到。只验"测试变绿"是不够的：
         # 2026-12-16 那批就是闸在拦、计数器却在报 0，表格把人往反方向带。
+        if name == "replay":
+            txt = (proj / "traces" / f"t6_report__replay__r0.json").read_text()
+            if "这个调用被拦下、没有执行" in txt:
+                fails.append("replay 幕：撤销之后重做同一处改动被拦下了（旧账没作废）")
         nb = (row.get("gate_detail") or {}).get("noop", 0)
         print(f"    空改被拦 {nb} 次")
         if want_noop_blocks == ">=1" and nb < 1:
@@ -130,6 +147,8 @@ def main() -> int:
     run("best", SCRIPT, [], want_pass=True)
     # 幕二：闸关 → 空改动落地、测试仍红
     run("nonoop", SCRIPT2, ["--no-noop-gate"], want_pass=False, want_noop_blocks="==0")
+    # 幕三：撤销后重做同一处改动，不许被"重复调用"闸拦掉
+    run("replay", SCRIPT3, [], want_pass=True, want_noop_blocks="==0")
 
     # 归因表能读到这两臂
     print("\n=== 归因表")

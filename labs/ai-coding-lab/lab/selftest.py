@@ -170,6 +170,48 @@ def _gate_counting() -> None:
     assert st["touch"] == {"edit_file:fmt.py": 4}, st
 
 
+def _offtarget_banner() -> None:
+    """跑错测试文件时，返回必须先把目标测试的真实结果摆出来。
+
+    r5 的死链起点：`fmt.py` 已改对，它转头跑了 `tests/test_money_round.py`
+    （另一个任务的 bug，断言同样是 0.12 vs 0.13），看到红灯就把正确修复 undo 了。
+    原来也有一句提醒，但 append 在一大段红灯之后，等于脚注。
+    """
+    import shutil
+    import tempfile
+    from tools import Tools
+
+    tmp = Path(tempfile.mkdtemp(prefix="selftest_offtarget_"))
+    try:
+        root = tmp / "repo"
+        shutil.copytree(HERE.parent / "fixtures" / "repo", root)
+        t = Tools(root=root, target_test="tests/test_report.py")
+        msg = t.edit_file("fmt.py",
+                          'd = Decimal(str(x)).quantize(Decimal("0.01"))',
+                          'd = Decimal(str(x)).quantize(Decimal("0.01"), '
+                          'rounding=ROUND_HALF_UP)')
+        assert msg.startswith("OK"), msg
+        out = t.run_tests("tests/test_money_round.py")
+        head = out[:700]
+        assert out.startswith("⚠ 这不是本任务的目标测试"), out[:200]
+        assert "tests/test_report.py 现在的真实输出" in head, head
+        assert "exit=0" in head, "目标测试当时是绿的，这个事实必须摆在最前面"
+        assert "❗失败断言" not in out, "别人的红灯不能包装成「你的失败断言」"
+        assert t.offtarget_hits == 1, t.offtarget_hits
+
+        # 对照开关：关掉锚定必须退回旧行为（否则 next 批的 A/B 是假的）
+        t3 = Tools(root=root, target_test="tests/test_report.py", anchor=False)
+        old_style = t3.run_tests("tests/test_money_round.py")
+        assert not old_style.startswith("⚠ 这不是本任务"), "anchor=False 应退回旧行为"
+        assert t3.offtarget_hits == 0, t3.offtarget_hits
+
+        # 跑目录是全量跑，不算跑错
+        t2 = Tools(root=root, target_test="tests/test_report.py")
+        assert not t2.run_tests("tests").startswith("⚠ 这不是本任务"), "跑整个 tests/ 不该报警"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -181,6 +223,7 @@ def main() -> int:
         ("任务清单与测试文件对得上", _tasks_spec),
         ("所有 help 无裸 %（3.15 注册期不崩）", _help_percent),
         ("每道闸都真的被数到（不是恒为 0 的列）", _gate_counting),
+        ("跑错测试文件时先报目标测试的真实结果", _offtarget_banner),
     ):
         check(name, fn)
     print()

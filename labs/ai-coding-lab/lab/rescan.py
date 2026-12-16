@@ -21,6 +21,9 @@ from evalrun import _trace_stats
 HERE = Path(__file__).resolve().parent
 ARCHIVE = HERE.parent / "traces"
 RESULTS = HERE.parent / "results.jsonl"
+# 每个任务的目标测试：算"跑错了几次"要和它对账
+TARGETS = {t["id"]: t.get("test") or ""
+           for t in json.loads((HERE / "tasks.json").read_text())["tasks"]}
 
 
 def main() -> int:
@@ -65,7 +68,7 @@ def main() -> int:
         merged.update({"task": task, "arm": arm, "run": run})
         merged.setdefault("passed", False)
         merged.setdefault("turns", max((t.get("turn", 0) for t in trace), default=0))
-        merged.update(_trace_stats(trace))   # trace 是原始证据，覆盖旧解读
+        merged.update(_trace_stats(trace, TARGETS.get(task, "")))
         rows.append(merged)
 
     if not rows:

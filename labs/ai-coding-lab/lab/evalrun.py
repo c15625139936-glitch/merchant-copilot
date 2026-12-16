@@ -35,7 +35,24 @@ GATE_MARKS = {
 }
 
 
-def _trace_stats(trace: list[dict]) -> dict:
+def _runs(trace: list[dict]) -> list[str]:
+    """从轨迹里抠出它到底跑过哪些测试文件。
+
+    命令行是 `$ _tracepytest.py ... tests/test_report.py`，所以取
+    `_tracepytest.py` 之后第一个以 .py 结尾的 token。跑目录（`tests`）不算，
+    因为那本来就是全量跑，不是"跑错了"。
+    """
+    import re
+    out: list[str] = []
+    for t in trace:
+        if t.get("type") == "assistant":
+            continue
+        for m in re.finditer(r"_tracepytest\.py[^\n]*?(\S+\.py)", t.get("text", "")):
+            out.append(m.group(1))
+    return out
+
+
+def _trace_stats(trace: list[dict], target: str = "") -> dict:
     """从轨迹里直接算三个诊断量，不用事后拿脚本去 grep 转义引号。
 
     历史上这件事我干错过：在 trace.json 原文上找 `"path":`，
@@ -59,8 +76,11 @@ def _trace_stats(trace: list[dict]) -> dict:
             for k, mark in GATE_MARKS.items():
                 gates[k] += txt.count(mark)
             offp += txt.count("不在这次失败的执行路径里")
+    runs = _runs(trace)
+    offt = sum(1 for r in runs if target and r != target)
     return {"touch": dict(touch), "gate_block": sum(gates.values()),
-            "gate_detail": dict(gates), "offpath_hit": offp}
+            "gate_detail": dict(gates), "offpath_hit": offp,
+            "offtarget": offt, "runs": len(runs)}
 
 
 def run_pytest(root: Path, targets: list[str]) -> tuple[int, str]:
@@ -151,6 +171,8 @@ def build_parser() -> argparse.ArgumentParser:
     _add(ap, "--arm", default="",
                     help="这一批的名字（例如 off / first）。结果行和 trace 归档都带它，"
                          "这样一批一个变量，事后还能按名字对比。")
+    _add(ap, "--no-anchor", dest="anchor", action="store_false",
+         help="关掉目标测试锚定：跑别的测试文件也照样把红灯算成你的失败（旧行为）")
     _add(ap, "--no-noop-gate", dest="noop_gate", action="store_false",
                     help="允许「只改引号/空白」的编辑落地。默认禁止：这类改动语义上等于没改，"
                          "工具却回报 OK，模型据此以为改过了、接着去改同一行第二处。")
@@ -224,7 +246,8 @@ def main() -> None:
                        read_gate=getattr(args, "read_gate", True),
                        offpath=getattr(args, "offpath", True),
                        exec_first=getattr(args, "exec_first", False),
-                       noop_gate=getattr(args, "noop_gate", True))
+                       noop_gate=getattr(args, "noop_gate", True),
+                       anchor=getattr(args, "anchor", True))
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -247,6 +270,7 @@ def main() -> None:
                 "offpath": bool(getattr(args, "offpath", True)),
                 "exec_first": bool(getattr(args, "exec_first", False)),
                 "noop_gate": bool(getattr(args, "noop_gate", True)),
+                "anchor": bool(getattr(args, "anchor", True)),
                 "arm": getattr(args, "arm", ""),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],
@@ -257,7 +281,7 @@ def main() -> None:
             }
             (work / "trace.json").write_text(
                 json.dumps(ag.trace, ensure_ascii=False, indent=1))
-            st = _trace_stats(ag.trace)
+            st = _trace_stats(ag.trace, task.get("test") or "")
             row.update(st)
             ARCHIVE.mkdir(parents=True, exist_ok=True)
             arm = getattr(args, "arm", "") or "default"

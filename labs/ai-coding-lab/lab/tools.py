@@ -197,7 +197,8 @@ class Tools:
     def __init__(self, root: str | Path, stack: bool = False,
                  exec_trace: bool = True, read_gate: bool = False,
                  offpath: bool = False, exec_first: bool = True,
-                 noop_gate: bool = True):
+                 noop_gate: bool = True, target_test: str = "",
+                 anchor: bool = True):
         self.root = Path(root).resolve()
         # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
         # --stack 打开时多给几行 traceback 帧。
@@ -217,6 +218,16 @@ class Tools:
         self.exec_first = exec_first
         # 拒绝"只改引号/空白"的编辑：语义等于没改，测试必然还是红。
         self.noop_gate = noop_gate
+        # 本任务的目标测试。用来防止"跑错了测试文件还当成自己的失败"——
+        # 2026-12-16 r5：fmt.py 已改对（test_report 当时是绿的），它转头去跑
+        # tests/test_money_round.py（那是另一个任务的 bug，断言同样是 0.12 vs 0.13），
+        # 看到红灯就 undo 掉了正确的修复。harness 把"别的任务的 bug"包装成了
+        # "你的失败 + 只有第一条 FAILURES"，模型没有理由不信。
+        self.target_test = target_test
+        self.offtarget_hits = 0
+        # 对照开关：关掉就退回旧行为（跑错文件也当成"你的失败"）。
+        # 下一批 best vs noanchor 只差这一个变量。
+        self.anchor = anchor
         self._seen: set[str] = set()
         self._fail_streak: dict[str, tuple[tuple[str, ...], int]] = {}
         self._failing: dict[str, tuple[str, ...]] = {}
@@ -514,6 +525,33 @@ class Tools:
         except subprocess.TimeoutExpired:
             return "ERROR: pytest 超时（180s）"
         out_text = r.stdout + r.stderr
+        # 展示用的命令里去绝对路径：模型见过全路径会拿它去 read_file 白烧一轮
+        shown = ["_tracepytest.py" if c.endswith("_tracepytest.py") else c for c in cmd]
+        shown = [c.replace(str(Path(__file__).with_name("_tracepytest.py")),
+                           "_tracepytest.py") for c in shown]
+
+        # 非目标测试：可以跑（信息不藏），但不许把它的红灯算成"你失败了"。
+        # 仓库里有两个同源 bug，断言长得几乎一样；「失败信息自洽」不能证明
+        # 找对了地方。所以这里只给事实，不给"你的失败断言"这种目标化包装。
+        dirs = {"", ".", "tests", "tests/"}
+        if self.anchor and self.target_test and path.rstrip("/") not in dirs \
+                and path.rstrip("/") != self.target_test:
+            self.offtarget_hits += 1
+            # 位置就是权重（这是本项目反复验到的第一条规律）：这条提醒必须
+            # 排在最前面，目标测试的**真实输出**紧跟其后。原来它是 append 在
+            # 一大段红灯后面的，等于脚注 —— r5 里它就在那儿，模型照样 undo 了正确修复。
+            inner = self.run_tests(self.target_test) if self.target_test else ""
+            head = (f"⚠ 这不是本任务的目标测试。本任务要修的是 {self.target_test}，"
+                    f"你跑的是 {path}。\n"
+                    "  它红着不是你的改动造成的，也不是你要修的东西——别为此 undo，"
+                    "也别转去改别的模块。\n"
+                    "  （仓库里有几个 bug 的断言几乎一模一样，都是 0.12 vs 0.13；"
+                    "「失败信息自洽」不能当成「我找对了地方」。）\n\n"
+                    f"=== 本任务的目标测试 {self.target_test} 现在的真实输出 ===\n"
+                    f"{inner.strip()}\n\n"
+                    f"=== 你刚跑的那个文件（只是事实，不是你的任务） ===\n")
+            return clip(head + out_text.strip())
+
         exec_desc = ""
         if self.exec_trace:
             # out_text 已经被 _exec_paths 摘掉了哨兵行，展示也必须用它：
@@ -545,11 +583,6 @@ class Tools:
                        f"现在挂了——这不是「还没修完」，是你最近一次改动引入的回归。\n"
                        f"   → 调 undo_edit（不传 path 就撤回最近一次改动）"
                        f"回到上一个状态，再换思路重做，别在这个改坏的地基上继续加。\n")
-        # 展示用的命令行里不写绝对路径：模型见过 `$ <全路径>/_tracepytest.py`
-        # 之后会拿这个路径去 read_file，白烧一轮（而且在它机器上和沙箱不一样）。
-        shown = ["_tracepytest.py" if c.endswith("_tracepytest.py") else c for c in cmd]
-        shown = [c.replace(str(Path(__file__).with_name("_tracepytest.py")),
-                           "_tracepytest.py") for c in shown]
         body = (f"$ {' '.join(shown)}\nexit={r.returncode}\n"
                 f"{exec_desc if self.exec_first else ''}"
                 f"{regress}"

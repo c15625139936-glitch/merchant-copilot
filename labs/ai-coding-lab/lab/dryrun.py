@@ -150,12 +150,41 @@ def main() -> int:
     # 幕三：撤销后重做同一处改动，不许被"重复调用"闸拦掉
     run("replay", SCRIPT3, [], want_pass=True, want_noop_blocks="==0")
 
+    # 幕四：整批演练 —— 两臂 × 每臂 2 局，落进同一个 results.jsonl。
+    # 验的是"批量"才有的三件事：两臂共用一个指纹、行数对得上、归因表愿意出表。
+    # 用户那台机器上真实翻过车：best 臂跑到一半磁盘满了，表照样出，n=10 是假的。
+    print("\n=== 幕 整批（两臂 × 2 局，同一份 results.jsonl）")
+    SCRIPT4 = [turn("read_file", path="fmt.py"),
+               turn("edit_file", **EDIT_REAL),
+               "<final>done</final>"]
+    for name, extra in (("best", []), ("noanchor", ["--no-anchor"])):
+        cmd = [sys.executable, str(proj / "_dry.py"), json.dumps(SCRIPT4),
+               "--task", "t6_report", "--runs", "2", "--arm", name] + extra
+        rr = subprocess.run(cmd, cwd=proj, capture_output=True, text=True)
+        if rr.returncode != 0:
+            print((rr.stdout + rr.stderr)[-1200:])
+            fails.append(f"整批：{name} 退出码 {rr.returncode}")
+    rows4 = [json.loads(x) for x in
+             (proj / "results.jsonl").read_text().splitlines() if x.strip()]
+    codes = {r.get("code") for r in rows4}
+    if len(codes) != 1 or None in codes:
+        fails.append(f"整批：指纹不一致或缺 {codes}")
+    for name in ("best", "noanchor"):
+        # 按"轮次"数，不是按行数：前面的幕已经往同一个 results.jsonl 写过 best#0，
+        # 行会累积，去重是 compare_arms 的事。
+        n = len({r.get("run") for r in rows4 if r.get("arm") == name})
+        if n != 2:
+            fails.append(f"整批：{name} 应有 2 个轮次，实际 {n}")
+
     # 归因表能读到这两臂
     print("\n=== 归因表")
     r = subprocess.run([sys.executable, str(proj / "lab" / "compare_arms.py"),
-                        "t6_report", "--arms", "best,nonoop"],
+                        "t6_report", "--arms", "best,nonoop,noanchor"],
                        cwd=proj, capture_output=True, text=True)
     print((r.stdout + r.stderr).strip()[-1200:])
+    if r.returncode != 0:
+        print((r.stdout + r.stderr)[-800:])
+        fails.append(f"归因表拒绝出表（退出码 {r.returncode}）")
     if "t6_report" not in r.stdout or "best" not in r.stdout:
         fails.append("归因表读不到臂")
 

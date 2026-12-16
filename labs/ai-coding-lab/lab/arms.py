@@ -117,6 +117,33 @@ def power_state() -> str:
     return "?"
 
 
+def stale_runs(tasks, arm, runs, path=None):
+    """这一臂历史上有 run >= runs 的行吗？
+
+    归因表按（任务, 臂, 轮次）只留最后一条，所以本次跑 run 0..N-1 会把它们全部覆盖。
+    但只要旧文件里有 run>=N 的行，那几行就永远覆盖不到——跑完归因表发现
+    同一臂混了两个指纹，直接拒表，整批 35 分钟白跑。这种事必须在开跑前问出来。
+    """
+    path = path or (HERE.parent / "results.jsonl")
+    if not path.exists():
+        return []
+    import json
+    worst = {}
+    for line in path.read_text().splitlines():
+        if not line.strip():
+            continue
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if r.get("task") not in tasks or (r.get("arm") or "") != arm:
+            continue
+        idx = r.get("run")
+        if isinstance(idx, int) and idx >= runs:
+            worst[r.get("code") or "（无指纹）"] = max(worst.get(r.get("code") or "（无指纹）", -1), idx)
+    return sorted(worst.items(), key=lambda kv: -kv[1])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", action="append", required=True)
@@ -169,6 +196,20 @@ def main() -> int:
         return 2
     print("  ✓ 自检通过 / 端点与模型可用 / 磁盘够\n")
 
+    # 开跑前查"跑完也读不出来的行"：老指纹的 run>=runs 永远不会被覆盖
+    stale = []
+    for n in names:
+        for code, mx in stale_runs(args.task, n, args.runs):
+            stale.append((n, code, mx))
+    if stale:
+        print("✗ 这几臂的 results.jsonl 里有超出本次轮次范围的旧行，跑完归因表会拒表：")
+        for n, code, mx in stale:
+            print(f"    臂 {n}：{code} 到 run={mx}，本次只有 0..{args.runs - 1}")
+        print(f'\n  办法一：把轮数抬到 {max(m for _, _, m in stale) + 1}（--runs N），让本次结果盖住它们。')
+        print("  办法二：把 results.jsonl 里这些行挪走备份（别直接删，那是历史读数）。")
+        print("  整批 0 秒损失，什么都没跑。")
+        return 2
+
     for i, n in enumerate(names, 1):
         flags, _ = PRESETS[n]
         cmd = [sys.executable, str(HERE / "evalrun.py")]
@@ -177,6 +218,12 @@ def main() -> int:
         cmd += ["--runs", str(args.runs), "--arm", n] + flags
         print(f"\n>>> [{i}/{len(names)}] 臂 {n}")
         r = subprocess.run(cmd, cwd=HERE.parent)
+        if r.returncode == 3:
+            # 磁盘满 / 写盘失败：这不是"这一臂坏了"，是整台机器现在不能跑。
+            # 继续跑下一臂只会把更多半截数据混进来。
+            print(f"!!! 臂 {n} 因写盘失败中止（退出码 3）。整批停在这里，先清磁盘。")
+            print("    已跑出的行会带上同一个指纹；清完重跑这一批，别拿去比较。")
+            return 3
         if r.returncode != 0:
             print(f"!!! 臂 {n} 退出码 {r.returncode}，后面的臂继续跑（别让一条坏臂毁掉整批）")
 

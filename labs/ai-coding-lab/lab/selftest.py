@@ -245,12 +245,72 @@ def _mixed_version_guard() -> None:
         {"task": "x", "arm": "a", "run": 0, "passed": True, "turns": 5, "code": "aaaaaaaa"},
         {"task": "x", "arm": "a", "run": 1, "passed": False, "turns": 6},   # 无指纹
     ]
+    out, err = io.StringIO(), io.StringIO()
     try:
-        compare_arms.report(rows, ["a"])
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            compare_arms.report(rows, ["a"])
     except SystemExit as e:
         assert e.code == 2, e.code
+        assert "混了两个以上" in (out.getvalue() + err.getvalue()), "拒表了但没给出原因"
     else:
         raise AssertionError("混版本没有拒绝出表")
+
+
+import contextlib
+import io
+
+
+def _disk_full_aborts_batch() -> None:
+    """臂退出码 3（写盘失败）必须让整批停下，而不是"下面的臂继续跑"。
+
+    2.15 那次磁盘满，best 臂被打死后 nonoop 臂照样接着跑，
+    于是同一份 results.jsonl 里混进两个时间点的数据。
+    """
+    import arms
+    calls = []
+
+    class R:
+        returncode = 3
+
+    arms.preflight = lambda *a, **k: []          # 跳过网络/磁盘预检
+    arms.power_state = lambda: "?"              # 跳过电源提示
+    arms.subprocess.run = lambda cmd, **k: (calls.append(cmd), R())[1]
+    old_argv = sys.argv
+    sys.argv = ["arms.py", "--arms", "best,nonoop", "--runs", "1", "--task", "t6_report"]
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):   # 别让整批的横幅污染自检输出
+            rc = arms.main()
+    finally:
+        sys.argv = old_argv
+    assert rc == 3, f"退出码 3 应原样传出，实际 {rc}"
+    ran = [c for c in calls if any("evalrun.py" in str(x) for x in c)]
+    assert len(ran) == 1, f"第一臂写盘失败后仍跑了 {len(ran)} 个臂"
+    assert not any("compare_arms" in str(x) for x in calls), "写盘失败后不该出归因表"
+
+
+def _stale_runs_block_batch() -> None:
+    """历史上有超出本次轮次范围的旧行，必须开跑前就拦住。
+
+    归因表按（任务, 臂, 轮次）去重留最后一条，run 0..N-1 会被覆盖，
+    但 run>=N 的行永远覆盖不到 —— 跑完才发现同臂混两个指纹，整批白跑。
+    """
+    import arms
+    import json
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "results.jsonl"
+        p.write_text("\n".join(json.dumps(r) for r in [
+            {"task": "t", "arm": "a", "run": 0, "code": "aa11bb22"},
+            {"task": "t", "arm": "a", "run": 12, "code": "aa11bb22"},
+            {"task": "t", "arm": "b", "run": 3, "code": "aa11bb22"},
+        ]) + "\n")
+        assert arms.stale_runs(["t"], "a", 10, p) == [("aa11bb22", 12)]
+        assert arms.stale_runs(["t"], "a", 13, p) == []      # 抬到 13 就不冲突
+        assert arms.stale_runs(["t"], "b", 10, p) == []      # 另一臂不受牵连
+        assert arms.stale_runs(["t"], "a", 10, Path(d) / "nope") == []
 
 
 def main() -> int:
@@ -268,6 +328,8 @@ def main() -> int:
         ("靶场干净（没有 __pycache__ / .pyc）", _fixture_pristine),
         ("harness 指纹可用", _code_fp_stable),
         ("同一臂混版本时不替代出表", _mixed_version_guard),
+        ("臂写盘失败时整批中止（不再跑后面的臂）", _disk_full_aborts_batch),
+        ("历史旧轮次会让归因表拒表，开跑前先拦", _stale_runs_block_batch),
     ):
         check(name, fn)
     print()

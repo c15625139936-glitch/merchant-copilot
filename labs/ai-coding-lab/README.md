@@ -19,8 +19,8 @@ ai-coding-lab/
 │   ├── arms.py             # 一条命令跑完一组对照（每臂只差一个变量），跑完直接出归因表
 │   ├── compare_arms.py     # 按臂对比：通过率 + 轮数 + 到过哪些文件 + 干预触发次数
 │   ├── inspect_edits.py    # 纯读归档：看它在某个文件上提交的 old/new 到底写了什么
-│   ├── selftest.py         # 推送前自检（7 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
-│   ├── dryrun.py           # 离线演练：假模型跑完整链路，验判分/归档/归因表，不花一分钟
+│   ├── selftest.py         # 推送前自检（14 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
+│   ├── dryrun.py           # 离线演练四幕：假模型跑完整链路 + 整批两臂×2 局，不花一分钟
 │   ├── rescan.py           # 只读归档重算归因表：读数可疑时不重跑，对着 trace 复核
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
 │   └── tasks.json          # 4 个工程基准 + 3 个能力探针，每个只对应一个 bug
@@ -35,8 +35,8 @@ ai-coding-lab/
 一整批 35 分钟一秒没跑（见 RESULTS 第十七轮附记）。
 
 ```bash
-python lab/selftest.py                      # ① 零件级：7 项，不联网不跑模型
-python lab/dryrun.py                        # ② 链路级：假模型跑完整两幕，约 20 秒
+python lab/selftest.py                      # ① 零件级：14 项，不联网不跑模型
+python lab/dryrun.py                        # ② 链路级：假模型跑完整四幕，约半分钟
 python lab/arms.py --task t6_report --runs 10 --arms nonoop,best --dry   # ③ 只打印命令
 python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ 真跑（自带预检）
 ```
@@ -45,17 +45,25 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
   `add_argument` 那一刻抛异常（3.12 只在渲染 `--help` 时抛），整批臂一秒没跑就退出码 1；
   `__EXEC_TRACE__` 哨兵是否真的从正文删干净。现在第 7 项是**静态扫描全目录的 `help=`**，
   人眼会漏的这类错误由机器复查。任何一条 FAIL 都不要推送。
-- **② 演练** 用假模型（monkeypatch `Agent.chat`）在临时副本里跑两幕：`best` 该 PASS、
-  `nonoop` 该 FAIL，顺带验归因表与 `inspect_edits` 读得出归档。**模型一行没调**，
-  但判分、闸、执行路径、`traces/` 归档全走了一遍真代码。
+- **② 演练** 用假模型（monkeypatch `Agent.chat`）在临时副本里跑四幕，**模型一行没调**，
+  但判分、闸、执行路径、`traces/` 归档、归因表全走了一遍真代码：
+  ①`best` 该 PASS（空改被拦 1 次）②`nonoop` 该 FAIL（空改 0 次——证明那列不是恒 0）
+  ③`replay` 验撤销后清账 ④**整批**：两臂×2 局写进同一份 `results.jsonl`，
+  断言四臂行的指纹唯一、每臂 2 个轮次、归因表能正常出表。
+  第四幕存在的理由：前三幕各跑各的，从没验证过"两臂的行混在一个文件里还读得对"。
 - **`run_tests` 是锚在任务目标上的**：跑 `tests/` 或目标测试正常；跑**别的**测试文件时，
   返回会以"⚠ 这不是本任务的目标测试"开头，并先把目标测试的真实结果摆出来，再附那个文件的原样输出。
   原因见 RESULTS 二十轮：仓库里有几个 bug 的断言几乎一样（都是 `0.12 == 0.13`），
   r5 就是跑错了文件、看到同样可信的红灯、然后把已经改对的修复 undo 掉了。
   `--no-anchor` 可复现旧行为。
 - **磁盘**：预检要求 ≥3G。满了会让判分阶段写盘失败，此时脚本会 `exit 3` 并说明
-  “本批不算数”——因为同一臂里已经混了两版代码。清理：`rm -rf sandbox/*` +
+  “本批不算数”——因为同一臂里已经混了两版代码。**`arms.py` 收到 3 会停掉整批**，
+  不再跑后面的臂（2.15 那次 best 臂被打死后 nonoop 照样接着跑，于是一份文件里
+  混了两个时间点）。清理：`rm -rf sandbox/*` +
   `find . -name __pycache__ -prune -exec rm -rf {} +`。
+- **旧轮次**：归因表按（任务, 臂, 轮次）只留最后一条，所以本次跑 `run 0..N-1` 会覆盖旧行。
+  但只要历史里有 `run>=N` 的行，那几行永远覆盖不到，跑完就会因"同臂混两个指纹"拒表。
+  `arms.py` 开跑前查这一条，命中就 `exit 2` 并给出该抬到多少轮次——**0 秒损失**。
 - **版本指纹**：每行结果带 `code`（`lab/*.py` 内容哈希）。同一臂出现两个指纹就**拒绝出表**，
   无指纹的行算旧版。要强行看加 `--allow-mixed`。
 - **读数可疑时先 `rescan`，不要重跑**：

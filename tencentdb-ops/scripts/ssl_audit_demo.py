@@ -61,9 +61,11 @@ def run_cli(args, user, password, sql, extra):
     mysql_bin = shutil.which("mysql")
     if not mysql_bin:
         return None
+    # 必须用 --password=xxx 这种带等号的写法：裸 -p 会被客户端当成“交互式索要密码”，
+    # 空密码时更是会停在 Enter password 提示上
     cmd = [mysql_bin, "-h", args.host, "-P", str(args.port), "-u", user,
-           f"-p{password}", "--connect-timeout=5", "-e", sql] + extra
-    p = subprocess.run(cmd, capture_output=True, text=True)
+           f"--password={password}", "--connect-timeout=5", "-e", sql] + extra
+    p = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     return p.returncode, (p.stdout + p.stderr).strip()
 
 
@@ -146,27 +148,32 @@ def main():
             denied_1045 = True
     plain_rejected = denied_1045
 
-    # C 全局闸：临时打开。注意账号级 REQUIRE SSL 先一步拦下（只报 1045），
-    #   所以这条必须换一个不要求 SSL 的账号测 —— 这里用 root 明文连（root 无 REQUIRE SSL，
-    #   且空密码不涉及 RSA 交换），能挡住它的只可能是全局开关。
+    # C 全局闸：临时打开。账号级 REQUIRE SSL 会先一步拦下（只报 1045），
+    #   所以这条必须换一个「不要求 SSL」的账号测，才走得到全局那一层。
+    #   这里临时建 app_plain（无 REQUIRE SSL），测完立刻删。
     #   本脚本自己的 root 连接是加密的，临时打开不影响它。
     denied_3159 = False
     rt_now = None
     try:
         with root.cursor() as cur:
+            cur.execute("DROP USER IF EXISTS 'app_plain'@'127.0.0.1'")
+            cur.execute("CREATE USER 'app_plain'@'127.0.0.1' IDENTIFIED BY 'App_plain#2026'")
+            cur.execute("GRANT SELECT ON merchant_ops.* TO 'app_plain'@'127.0.0.1'")
             cur.execute("SET GLOBAL require_secure_transport=ON")
             cur.execute("SELECT @@global.require_secure_transport")
             rt_now = cur.fetchone()[0]
-        r = run_cli(args, "root", "", "SELECT 1", ["--ssl-mode=DISABLED"])
+        r = run_cli(args, "app_plain", "App_plain#2026", "SELECT 1",
+                    ["--ssl-mode=DISABLED", "--get-server-public-key"])
         if r:
             rc, out = r
-            attempts.append((f"全局 require_secure_transport={rt_now}（root 明文）", rc, out))
+            attempts.append((f"全局 require_secure_transport={rt_now}（app_plain 明文）", rc, out))
             low = out.lower()
             denied_3159 = ("3159" in out or "secure transport are prohibited" in low
                            or "insecure transport" in low)
     finally:
         with root.cursor() as cur:
             cur.execute(f"SET GLOBAL require_secure_transport={require_secure or 'OFF'}")
+            cur.execute("DROP USER IF EXISTS 'app_plain'@'127.0.0.1'")
 
     print(f"  客户端：{cli_version or '未找到 mysql'}")
     for flag, rc, out in attempts:
@@ -259,7 +266,7 @@ def main():
         "| --- | --- |",
         f"| 明文 `--ssl-mode=DISABLED` | {'**客户端拦下 2061**' if denied_2061 else '未按预期报错'}（caching_sha2_password 要求安全通道，请求未到服务端） |",
         f"| 明文 + `--get-server-public-key` | {'**账号级拦下 1045**' if denied_1045 else '未按预期报错'}（REQUIRE SSL 生效，但报的是“认证失败”） |",
-        f"| 明文 + 全局 `require_secure_transport={rt_now}`（改 root 连） | {'**全局级拦下 3159**' if denied_3159 else '未按预期报错'}（这个码只属于全局开关） |",
+        f"| 明文 + 全局 `require_secure_transport={rt_now}`（改用无 SSL 要求的 app_plain 连） | {'**全局级拦下 3159**' if denied_3159 else '未按预期报错'}（这个码只属于全局开关） |",
         f"| pymysql 显式带 CA | {'**通过**，套件 ' + cipher if tls_ok else '失败 ' + tls_err} |",
         "", f"协商到的 TLS 版本：`{version or '—'}`", "",
         "四条要点：", "",
@@ -270,7 +277,7 @@ def main():
         "**排查“连不上”之前，先分清卡在哪一层**。这次实测有两个反直觉发现："
         "一是 `--get-server-public-key` 那步拿到的是 1045 而不是 3159；"
         "二是**把全局开关打开后，`app_ssl` 仍然只报 1045** —— 说明账号级检查先于全局检查，"
-        "账号侧一旦被拒就永远看不到 3159。要单独验证全局那一层，必须换一个不要求 SSL 的账号（本报告用 root）去试。",
+        "账号侧一旦被拒就永远看不到 3159。要单独验证全局那一层，必须换一个不要求 SSL 的账号（本报告临时建 app_plain）去试。",
         "2. MySQL 8 初始化时会**自动生成自签证书**（datadir 里的 `ca.pem` / `server-cert.pem`），"
         "所以“开 SSL”在自建环境里几乎是零成本的；云上则要下载控制台签发的 CA。",
         "3. **强制加密有两层开关**：全局 `require_secure_transport=ON` 要求所有连接加密（一刀切，容易打断老应用，报 3159），"

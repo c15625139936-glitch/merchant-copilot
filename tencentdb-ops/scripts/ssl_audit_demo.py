@@ -251,7 +251,7 @@ def main():
     lines = [
         "# 加密与审计 · 本地实测", "",
         f"- 实例：`{args.host}:{args.port}`　库 `{args.db}`",
-        f"- 实测时间：{time.strftime('%Y-%m-%d %H:%M')}　耗时 {int(time.time() - t0)} 秒",
+        f"- 实测时间：{time.strftime('%Y-%m-%d %H:%M')}　耗时 {time.time() - t0:.1f} 秒",
         f"- 结果：加密四条判据 **{checks}/4 通过**", "",
         "## 一、传输加密（TLS）", "",
         "| 项 | 值 |", "| --- | --- |",
@@ -315,7 +315,7 @@ def main():
         "| --- | ---: | ---: | ---: | ---: |",
     ]
     for r in digest_rows:
-        text = (r[0] or "").replace("\n", " ")
+        text = (r[0] or "").replace("\n", " ").replace("`", "")
         lines.append(f"| `{text[:70]}` | {r[1]} | {r[2]} | {r[3]} | {r[4]:,} |")
 
     lines += [

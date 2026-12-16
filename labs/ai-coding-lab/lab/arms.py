@@ -15,8 +15,13 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
+import shutil
 import subprocess
 import sys
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -50,10 +55,59 @@ PRESETS: dict[str, tuple[list[str], str]] = {
 }
 
 
+def preflight(base_url: str, model: str) -> list[str]:
+    """跑之前先把"整批会一秒不剩地死掉"的原因排掉。
+
+    这一层不是洁癖。2026-12-16 那批 20 次运行，因为 help 里两个百分号在
+    Python 3.15 上注册期就抛异常，整批一次模型都没调。之后又出现过
+    "模型没起" / "磁盘满" / "电池供电慢 3 倍"。这些错误的共同点是：
+    **它们与实验本身无关，但会吃掉用户一个晚上的时间。**
+    """
+    bad: list[str] = []
+
+    r = subprocess.run([sys.executable, str(HERE / "selftest.py")],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        bad.append("自检未通过（零件坏了，先修再跑）：\n" + (r.stdout + r.stderr)[-1200:])
+
+    url = base_url.rstrip("/") + "/models"
+    try:
+        with urllib.request.urlopen(url, timeout=8) as resp:
+            body = json.loads(resp.read().decode())
+        ids = [m.get("id") for m in (body.get("data") or [])]
+        if ids and model not in ids:
+            bad.append(f"端点可用，但里面没有 {model}；现有：{', '.join(ids[:6])}")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        bad.append(f"连不上模型端点 {url}：{e}\n"
+                   "   → Ollama 没起？试 `ollama serve` 或 `ollama list`")
+    except json.JSONDecodeError:
+        bad.append(f"端点 {url} 返回的不是 JSON（可能是代理/网关页）")
+
+    free_gb = shutil.disk_usage(Path.home()).free / 2**30
+    if free_gb < 1.0:
+        bad.append(f"磁盘剩余 {free_gb:.1f}G，离满不远；每轮要复制一份靶场，先清一点")
+
+    return bad
+
+
+def power_state() -> str:
+    try:
+        r = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True)
+        out = r.stdout
+        if "AC Power" in out:
+            return "AC"
+        if "Battery Power" in out:
+            return "BATTERY"
+    except Exception:
+        pass
+    return "?"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", action="append", required=True)
     ap.add_argument("--runs", type=int, default=10)
+    ap.add_argument("--dry", action="store_true", help="只打印每臂的命令，不执行")
     ap.add_argument("--arms", default="best",
                     help=f"逗号分隔，可选：{', '.join(PRESETS)}")
     args = ap.parse_args()
@@ -64,13 +118,42 @@ def main() -> int:
         ap.error(f"未知臂：{unknown}；可选：{list(PRESETS)}")
 
     est = len(names) * len(args.task) * args.runs * 105 / 60
+    est = est * (3.0 if power_state() == "BATTERY" else 1.0)
     print("=" * 60)
     for n in names:
         print(f"  {n:<8} {' '.join(PRESETS[n][0])}")
         print(f"           {PRESETS[n][1]}")
     print(f"  共 {len(names) * len(args.task) * args.runs} 次运行，"
-          f"粗估 {est:.0f} 分钟（按 105 秒/次；插上电源）")
+          f"粗估 {est:.0f} 分钟（按 105 秒/次，电池下 ×3）")
     print("=" * 60 + "\n")
+
+    if args.dry:
+        print("--dry：只打印命令，不跑。")
+        for n in names:
+            flags, _ = PRESETS[n]
+            cmd = [sys.executable, str(HERE / "evalrun.py")]
+            for t in args.task:
+                cmd += ["--task", t]
+            cmd += ["--runs", str(args.runs), "--arm", n] + flags
+            print("  " + " ".join(cmd))
+        return 0
+
+    pw = power_state()
+    if pw == "BATTERY":
+        print("⚠ 电池供电：GPU 被限速，实际耗时约为标注的 3 倍。做对比实验请插电。\n")
+    elif pw == "?":
+        print("（电源状态未知，不影响轮数，只影响耗时读数）\n")
+
+    base_url = os.getenv("LLM_BASE_URL", "http://127.0.0.1:11434/v1")
+    model = os.getenv("LLM_MODEL", "qwen2.5-coder:7b-instruct")
+    print(f"预检：端点 {base_url} / 模型 {model}")
+    bad = preflight(base_url, model)
+    if bad:
+        for b in bad:
+            print(f"  ✗ {b}")
+        print("\n预检没过，什么都没跑。整批 0 秒损失。")
+        return 2
+    print("  ✓ 自检通过 / 端点与模型可用 / 磁盘够\n")
 
     for i, n in enumerate(names, 1):
         flags, _ = PRESETS[n]

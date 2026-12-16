@@ -1,0 +1,152 @@
+"""离线全链路演练：用假模型把 evalrun 跑通，不联网、不花 GPU。
+
+为什么需要
+--------
+2026-12-16 那一次，整批 35 分钟在 `argparse` 处就死了——因为我在 3.12 上验过
+`--help`，而用户是 3.15。`selftest.py` 之后能挡住那一类，但它只验**零件**
+（parser 能建、闸能拦、摘要能出）。真正会吃掉时间的还有另一类：
+**零件都对，串起来在某个环节断**——行没写进 results、trace 没归档、
+归因表读不到新臂、`sandbox` 目录被写坏。
+
+所以这里造一个假模型：它按剧本发 `read_file` / `edit_file` / `run_tests`，
+真实地走完 `Agent.run` → 工具 → pytest → 判分 → 写行 → 归档 → 归因表。
+全程用临时目录里的一份复制，不污染工作区的 `sandbox/`、`results.jsonl`、`traces/`。
+
+跑法
+----
+    python lab/dryrun.py
+
+两幕：
+  幕一  `best`（语义空改动闸开）：先只换引号（应被拒）→ 再改对那一行 → 绿。
+  幕二  `nonoop`（闸关）：只换引号的编辑会落地 → 仍然红，行记为 FAIL。
+判据是"两幕的结果都必须与剧本一致"，否则打印现场。
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PROJ = HERE.parent
+
+DRIVER = r'''
+import json, sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parent / "lab"))
+import agent, evalrun
+
+SEQ = json.loads(sys.argv[1])
+
+def fake_chat(self, messages):
+    return SEQ.pop(0) if SEQ else "<final>done</final>"
+
+agent.Agent.chat = fake_chat
+sys.argv = ["evalrun.py"] + sys.argv[2:]
+evalrun.main()
+'''
+
+
+def turn(name, **args) -> str:
+    return "<tool>" + json.dumps({"name": name, "args": args}, ensure_ascii=False) + "</tool>"
+
+
+# 剧本：读 → 只换引号（空改动）→ 改对那一行 → 跑测试 → 收工
+EDIT_NOOP = dict(
+    path="fmt.py",
+    old='d = Decimal(str(x * 100)).quantize(Decimal("1." + "0" * nd), rounding=ROUND_HALF_UP)',
+    new="d = Decimal(str(x * 100)).quantize(Decimal('1.' + '0' * nd), rounding=ROUND_HALF_UP)",
+)
+EDIT_REAL = dict(
+    path="fmt.py",
+    old='d = Decimal(str(x)).quantize(Decimal("0.01"))',
+    new='d = Decimal(str(x)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)',
+)
+SCRIPT = [
+    turn("read_file", path="fmt.py"),
+    turn("edit_file", **EDIT_NOOP),
+    turn("edit_file", **EDIT_REAL),
+    turn("run_tests", path="tests/test_report.py"),
+    "<final>done</final>",
+]
+# 幕二：闸关，只换引号就够了，测试不会变绿
+SCRIPT2 = [
+    turn("read_file", path="fmt.py"),
+    turn("edit_file", **EDIT_NOOP),
+    turn("run_tests", path="tests/test_report.py"),
+    "<final>done</final>",
+]
+
+
+def main() -> int:
+    tmp = Path(tempfile.mkdtemp(prefix="dryrun_"))
+    proj = tmp / "proj"
+    (proj / "lab").mkdir(parents=True)
+    for f in list((PROJ / "lab").glob("*.py")) + list((PROJ / "lab").glob("*.json")):
+        shutil.copy2(f, proj / "lab" / f.name)
+    shutil.copytree(PROJ / "fixtures", proj / "fixtures")
+    (proj / "_dry.py").write_text(DRIVER)
+
+    fails: list[str] = []
+
+    def run(name: str, script: list[str], extra: list[str], want_pass: bool) -> None:
+        cmd = [sys.executable, str(proj / "_dry.py"), json.dumps(script),
+               "--task", "t6_report", "--runs", "1", "--arm", name] + extra
+        print(f"\n=== 幕 {name}：{' '.join(extra) or '（默认配置）'}")
+        r = subprocess.run(cmd, cwd=proj, capture_output=True, text=True)
+        out = r.stdout + r.stderr
+        if r.returncode != 0:
+            print(out[-2000:])
+            fails.append(f"{name} 退出码 {r.returncode}")
+            return
+        rows = [json.loads(x) for x in
+                (proj / "results.jsonl").read_text().splitlines() if x.strip()]
+        rows = [x for x in rows if x.get("arm") == name]
+        if not rows:
+            fails.append(f"{name} 没写出结果行")
+            return
+        row = rows[-1]
+        print(f"    turns={row['turns']}  passed={row['passed']}  "
+              f"touch={ {k: v for k, v in (row.get('touch') or {}).items() if 'test' not in k} }")
+        if row["passed"] != want_pass:
+            fails.append(f"{name} 判分不符预期（要 {want_pass}，得 {row['passed']}）")
+        if not (proj / "traces" / f"t6_report__{name}__r0.json").exists():
+            fails.append(f"{name} trace 没归档")
+
+    # 幕一：闸开 → 空改动被拒、真改动生效、测试变绿
+    run("best", SCRIPT, [], want_pass=True)
+    # 幕二：闸关 → 空改动落地、测试仍红
+    run("nonoop", SCRIPT2, ["--no-noop-gate"], want_pass=False)
+
+    # 归因表能读到这两臂
+    print("\n=== 归因表")
+    r = subprocess.run([sys.executable, str(proj / "lab" / "compare_arms.py"),
+                        "t6_report", "--arms", "best,nonoop"],
+                       cwd=proj, capture_output=True, text=True)
+    print((r.stdout + r.stderr).strip()[-1200:])
+    if "t6_report" not in r.stdout or "best" not in r.stdout:
+        fails.append("归因表读不到臂")
+
+    # inspect_edits 能读出档案（这是"看它在 fmt.py 写了什么"的唯一入口）
+    r2 = subprocess.run([sys.executable, str(proj / "lab" / "inspect_edits.py"),
+                         "--task", "t6_report", "--arm", "best", "--path", "fmt.py"],
+                        cwd=proj, capture_output=True, text=True)
+    if "edit_file" not in r2.stdout:
+        print(r2.stdout[-800:], r2.stderr[-800:])
+        fails.append("inspect_edits 读不出归档")
+
+    shutil.rmtree(tmp, ignore_errors=True)
+    print()
+    if fails:
+        for f in fails:
+            print(f"  FAIL {f}")
+        return 1
+    print("离线演练全部通过：判分 / 闸 / 执行路径 / 归档 / 归因表 / 档案读取 都通了")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

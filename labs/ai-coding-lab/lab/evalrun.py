@@ -175,12 +175,21 @@ def main() -> None:
     green_before = baseline_green(spec["all_tests"])
     power = power_state()
     print(f"基线绿：{green_before or '（无）'}")
+    if not green_before:
+        # 没有基线绿 ⇒ pass_to_pass 是空判定 ⇒ 任何只让目标测试变绿的运行都会"通过"，
+        # 包括把 tests/ 改坏的那种。这不是难度问题，是判分失效。
+        print("!! 一个基线绿文件都没拿到：pytest 可能跑不起来（解释器/依赖/路径问题）。\n"
+              "   此时 pass_to_pass 形同虚设，判分不可信，本批不跑。\n"
+              f"   自查：{sys.executable} -m pytest -q tests/test_stable.py\n"
+              f"   在 {FIXTURE} 下执行。")
+        return
     if power == "BATTERY":
         print("⚠ 现在在用电池供电：GPU 被限速，每轮会慢 3-4 倍，耗时数字不可比。"
               "做对比实验前请插上电源。")
     print()
 
     rows = []
+    excep_streak = 0          # 连续"模型调用异常"次数
     for task in tasks:
         others = [t for t in green_before if t != task["test"]]
         for i in range(args.runs):
@@ -242,11 +251,29 @@ def main() -> None:
             with RESULTS.open("a") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
             rows.append(row)
+            if str(row.get("agent_final", "")).startswith("EXCEPTION"):
+                excep_streak += 1
+                print(f"    ⚠ 模型调用异常（连续 {excep_streak} 次）："
+                      f"{str(row['agent_final'])[:120]}")
+                if excep_streak >= 2:
+                    # 连续两次异常 = 端点/模型/网络的问题，不是任务的问题。
+                    # 继续跑只会把剩下几个小时全部烧成同样的异常行。
+                    print("\n!! 连续两次模型调用异常，判定为端点或模型不可用，"
+                          "本批提前中止（已写下的行保留）。\n"
+                          "   先查：ollama list / curl -s $LLM_BASE_URL/models\n"
+                          "   再跑：python lab/check_llm.py")
+                    flag = ""
+                    break
+            else:
+                excep_streak = 0
             flag = "PASS" if passed else "FAIL"
             sp = f"{row['secs_per_turn']}s/轮" if row["secs_per_turn"] else ""
             tag = "PROBE" if row["probe"] else flag
-            print(f"[{tag}] {task['id']}#{i}  turns={row['turns']}  {row['secs']}s  "
-                  f"{sp}  f2p={ok_fail} p2p={ok_reg}")
+            if flag:
+                print(f"[{tag}] {task['id']}#{i}  turns={row['turns']}  {row['secs']}s  "
+                      f"{sp}  f2p={ok_fail} p2p={ok_reg}")
+        if excep_streak >= 2:
+            break
 
     if not rows:
         return

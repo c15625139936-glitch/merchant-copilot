@@ -19,7 +19,8 @@ ai-coding-lab/
 │   ├── arms.py             # 一条命令跑完一组对照（每臂只差一个变量），跑完直接出归因表
 │   ├── compare_arms.py     # 按臂对比：通过率 + 轮数 + 到过哪些文件 + 干预触发次数
 │   ├── inspect_edits.py    # 纯读归档：看它在某个文件上提交的 old/new 到底写了什么
-│   ├── selftest.py         # 推送前自检（不联网不跑模型）：--help 渲染、闸、摘要、任务清单
+│   ├── selftest.py         # 推送前自检（7 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
+│   ├── dryrun.py           # 离线演练：假模型跑完整链路，验判分/归档/归因表，不花一分钟
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
 │   └── tasks.json          # 4 个工程基准 + 3 个能力探针，每个只对应一个 bug
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
@@ -27,17 +28,28 @@ ai-coding-lab/
 └── results.jsonl           # 运行时生成：每次评测一行
 ```
 
-## 改完代码先跑自检
+## 跑之前：三道零成本的检查
+
+**顺序照着来，前一道不过就别进下一道。** 这三道加起来不到一分钟，而跳过它们的代价是
+一整批 35 分钟一秒没跑（见 RESULTS 第十七轮附记）。
 
 ```bash
-python lab/selftest.py
+python lab/selftest.py                      # ① 零件级：7 项，不联网不跑模型
+python lab/dryrun.py                        # ② 链路级：假模型跑完整两幕，约 20 秒
+python lab/arms.py --task t6_report --runs 10 --arms nonoop,best --dry   # ③ 只打印命令
+python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ 真跑（自带预检）
 ```
 
-几秒结束，不联网、不跑模型。它检查的是**跨版本**才暴露的坑：`--help` 里的裸 `%`
-在 3.15 上会在 `add_argument` 就抛异常（3.12 只在 `--help` 时抛），整批臂一秒没跑
-就退出码 1；以及 `__EXEC_TRACE__` 哨兵是否真的从正文删干净。
-
-**任何一条 FAIL 都不要推送。**
+- **① 自检** 抓的是**跨版本**才暴露的坑：`--help` 里的裸 `%` 在 3.15 上会在
+  `add_argument` 那一刻抛异常（3.12 只在渲染 `--help` 时抛），整批臂一秒没跑就退出码 1；
+  `__EXEC_TRACE__` 哨兵是否真的从正文删干净。现在第 7 项是**静态扫描全目录的 `help=`**，
+  人眼会漏的这类错误由机器复查。任何一条 FAIL 都不要推送。
+- **② 演练** 用假模型（monkeypatch `Agent.chat`）在临时副本里跑两幕：`best` 该 PASS、
+  `nonoop` 该 FAIL，顺带验归因表与 `inspect_edits` 读得出归档。**模型一行没调**，
+  但判分、闸、执行路径、`traces/` 归档全走了一遍真代码。
+- **③/④ `arms.py` 自带预检**：先跑 ①、再 GET `{base_url}/models` 确认模型在、
+  查磁盘、查电源（电池下耗时 ×3 会提示）。预检不过就 `exit 2` 且**一次模型都没调**。
+  另有硬闸：拿不到任何基线绿文件 ⇒ `pass_to_pass` 是空判定 ⇒ 判分不可信，直接不跑。
 
 ## 安装
 

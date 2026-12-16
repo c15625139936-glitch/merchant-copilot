@@ -119,6 +119,29 @@ def _tasks_spec() -> None:
         assert (HERE.parent / "fixtures" / "repo" / p).exists(), f"缺测试文件 {p}"
 
 
+def _help_percent() -> None:
+    """所有 add_argument 的 help 里不能有裸 %（3.15 在注册期就崩）。
+
+    这条是针对 2026-12-16 那次"整批 35 分钟一秒没跑"的定点复查：
+    当时 3 个帮助文本里的 % 让 argparse 把 help 当格式串。人眼会漏，
+    所以让机器逐文件扫。
+    """
+    import re
+    bad = []
+    for f in sorted(HERE.glob("*.py")):
+        src = f.read_text()
+        for m in re.finditer(r"add_argument\(([\s\S]{0,400}?)\)\s*$", src, re.M):
+            seg = m.group(1)
+            for h in re.finditer(r"help\s*=\s*([\"'])((?:\\.|(?!\1).)*)\1", seg, re.S):
+                text = h.group(2)
+                bare = [i for i, ch in enumerate(text)
+                        if ch == "%" and (i + 1 >= len(text) or text[i + 1] not in "%")]
+                if bare:
+                    bad.append(f"{f.name}: help 里有裸 % → 「{text[:40]}」")
+    assert not bad, ("   \n".join(bad)
+                     + "\n  → 用 _add(ap, ...) 注册，或把 % 写成 %%")
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -128,6 +151,7 @@ def main() -> int:
         ("语义空改动闸 + 参考解真的能变绿", _skeleton_and_gate),
         ("失败摘要含执行路径且在前、哨兵已删", _digest_has_exec_path),
         ("任务清单与测试文件对得上", _tasks_spec),
+        ("所有 help 无裸 %（3.15 注册期不崩）", _help_percent),
     ):
         check(name, fn)
     print()

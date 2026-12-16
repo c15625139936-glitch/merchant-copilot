@@ -306,7 +306,11 @@ class Agent:
                      read_gate=read_gate, offpath=offpath,
                      exec_first=exec_first, noop_gate=noop_gate)
         self.model = model
-        self.client = OpenAI(base_url=base_url, api_key=api_key)
+        # 超时是必须的：openai 客户端默认 600 秒/次、重试 2 次，Ollama 一旦卡住
+        # 单个回合就能吃掉 30 分钟，24 轮 = 12 小时。这批实验最贵的东西是用户的
+        # 等待时间，不是 token。
+        self.client = OpenAI(base_url=base_url, api_key=api_key,
+                             timeout=180.0, max_retries=1)
         self.max_turns = max_turns
         self.budget = budget
         # 本任务的目标测试文件。用来判断"什么时候算干完了"——

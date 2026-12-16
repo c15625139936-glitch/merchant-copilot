@@ -186,6 +186,15 @@ def load_mysql(args, datasets):
         "refunds": "(refund_id, order_id, sku_id, reason_code, amount_cents, created_at)",
         "traffic_daily": "(stat_date, shop_id, sku_id, uv, pv, add_cart, gmv_cents)",
     }
+    if getattr(args, "truncate", False):
+        with conn.cursor() as cur:
+            cur.execute("SET FOREIGN_KEY_CHECKS=0")
+            for t in TABLES:
+                cur.execute(f"TRUNCATE TABLE {t}")
+            cur.execute("SET FOREIGN_KEY_CHECKS=1")
+        conn.commit()
+        print("  已清空六张表（--truncate）")
+
     try:
         with conn.cursor() as cur:
             for t in TABLES:
@@ -204,6 +213,12 @@ def load_mysql(args, datasets):
             for t in TABLES:
                 cur.execute(f"SELECT COUNT(*) FROM {t}")
                 print(f"  校验 {t:<14} {cur.fetchone()[0]:>9,}")
+    except pymysql.err.IntegrityError as e:
+        print(f"\n灌数中断：{e}")
+        print("原因：库里已有同主键的数据（重复灌数就是这个错）。二选一：")
+        print("  A. 先重建表：mysql -h 127.0.0.1 -u root < sql/01-schema.sql")
+        print("  B. 让脚本自己清空：python3 scripts/gen_data.py --load --truncate ...")
+        sys.exit(2)
     finally:
         conn.close()
 
@@ -218,6 +233,8 @@ def main():
     ap.add_argument("--host"); ap.add_argument("--port", type=int, default=3306)
     ap.add_argument("--user"); ap.add_argument("--password"); ap.add_argument("--db", default="merchant_ops")
     ap.add_argument("--batch", type=int, default=2000)
+    ap.add_argument("--truncate", action="store_true",
+                    help="灌数前先清空六张表（重复灌数不必先执行 01-schema.sql）")
     args = ap.parse_args()
 
     rng = random.Random(args.seed)

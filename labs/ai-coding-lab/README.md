@@ -19,7 +19,7 @@ ai-coding-lab/
 │   ├── arms.py             # 一条命令跑完一组对照（每臂只差一个变量），跑完直接出归因表
 │   ├── compare_arms.py     # 按臂对比：通过率 + 轮数 + 到过哪些文件 + 干预触发次数
 │   ├── inspect_edits.py    # 纯读归档：看它在某个文件上提交的 old/new 到底写了什么
-│   ├── selftest.py         # 推送前自检（23 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
+│   ├── selftest.py         # 推送前自检（24 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
 │   ├── dryrun.py           # 离线演练六幕：假模型跑完整链路 + 覆盖闸 + 整批两臂×2 局，不花一分钟
 │   ├── rescan.py           # 只读归档重算归因表：读数可疑时不重跑，对着 trace 复核
 │   ├── probe_loops.py      # P2 读数器：从归档里量打转（振荡/套娃/改在不会被执行的文件上）
@@ -105,6 +105,9 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
   是**同名覆盖**，复用会盖掉上一批的一手证据。旧轮次闸的窗口是 `[base, base+runs)`。
 - **归因表混了旧指纹时用 `--code latest`**：只比最新一代，并打印排除了几行别的版本
   （不许静默排除）。不给 `--code` 时仍拒表 —— 守卫不削弱。
+- **任务级靶场**：`tasks.json` 里可写 `"fixture": "repo_nokw"` 指向 `fixtures/<名>`，
+  不写就是 `fixtures/repo`。`t6b_report_nokw` 就是 t6 的反事实探针（只删了
+  `money.py` 里"四舍五入"四个字，测试与提示逐字相同，`probe: true` 不计基准分）。
 - **`judge_aware` 臂**：`--single-judge --aware`。拒绝执行时附带"你改过的模块还有哪些测试
   在测它"（只认 import 行，只报事实，那边的绿不作数）。表里 `告知` 列 = 报出去几次。
 - **`probe_red --final`**：每局只印末次跑测的红灯在点谁。两臂都 FAIL 但

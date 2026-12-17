@@ -145,16 +145,17 @@ def code_fp() -> str:
     return h.hexdigest()[:8]
 
 
-def baseline_green(all_tests: list[str]) -> list[str]:
+def baseline_green(all_tests: list[str], fixture=None) -> list[str]:
     """在未修改的基线上，哪些测试文件本来就是绿的。
 
     真实基准（如 SWE-bench）的 PASS_TO_PASS 就是这么来的：
     只有"改动前就是绿的"才能进回归集。基线全红的项目没有回归信号，
     这本身就是一个重要的评测结论。
     """
-    tmp = HERE.parent / "sandbox" / "_baseline"
+    fix = Path(fixture) if fixture else FIXTURE
+    tmp = HERE.parent / "sandbox" / f"_baseline_{fix.name}"
     shutil.rmtree(tmp, ignore_errors=True)
-    shutil.copytree(FIXTURE, tmp, ignore=COPY_IGNORE)
+    shutil.copytree(fix, tmp, ignore=COPY_IGNORE)
     green = []
     for t in all_tests:
         rc, _ = run_pytest(tmp, [t])
@@ -285,7 +286,9 @@ def main() -> None:
     budget = token_budget_chars(num_ctx)
     print(f"上下文预算 {budget} 字符（num_ctx={num_ctx} ×0.6 ×{CHARS_PER_TOKEN}）"
           f"—— 超过它就压缩；低于它说明这一局根本用不到上限")
-    green_before = baseline_green(spec["all_tests"])
+    fix_root = (HERE.parent / "fixtures" / spec["fixture"]
+                if spec.get("fixture") else FIXTURE)
+    green_before = baseline_green(spec["all_tests"], fix_root)
     power = power_state()
     print(f"基线绿：{green_before or '（无）'}")
     if not green_before:
@@ -294,7 +297,7 @@ def main() -> None:
         print("!! 一个基线绿文件都没拿到：pytest 可能跑不起来（解释器/依赖/路径问题）。\n"
               "   此时 pass_to_pass 形同虚设，判分不可信，本批不跑。\n"
               f"   自查：{sys.executable} -m pytest -q tests/test_stable.py\n"
-              f"   在 {FIXTURE} 下执行。")
+              f"   在 {fix_root} 下执行。")
         return
     if power == "BATTERY":
         print("⚠ 现在在用电池供电：GPU 被限速，每轮会慢 3-4 倍，耗时数字不可比。"
@@ -327,7 +330,7 @@ def main() -> None:
             i = base + _i                      # 对外可见的轮次编号
             work = HERE.parent / "sandbox" / f"{task['id']}_r{i}"
             shutil.rmtree(work, ignore_errors=True)
-            shutil.copytree(FIXTURE, work, ignore=COPY_IGNORE)
+            shutil.copytree(fix_root, work, ignore=COPY_IGNORE)
 
             t0 = time.time()
             ag = Agent(root=work, model=args.model, base_url=args.base_url,

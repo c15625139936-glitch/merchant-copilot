@@ -508,6 +508,47 @@ def _new_batch_can_dodge_history() -> None:
         __import__("sys").argv = real_argv
 
 
+def _nokw_probe_is_a_clean_counterfactual() -> None:
+    """反事实探针只能改一件事：`money.py` 文档里的"四舍五入"。
+
+    这个探针要回答的是"它第一眼选 money 是不是因为那四个字"。
+    如果靶场变体还顺手改了别的东西，答案就作废 —— 所以逐文件比对，
+    并且断言关键词只出现在 money.py、且被删干净了。
+    """
+    a = HERE.parent / "fixtures" / "repo"
+    b = HERE.parent / "fixtures" / "repo_nokw"
+    fa = {p.relative_to(a) for p in a.rglob("*")
+          if p.is_file() and "__pycache__" not in p.parts}
+    fb = {p.relative_to(b) for p in b.rglob("*")
+          if p.is_file() and "__pycache__" not in p.parts}
+    assert fa == fb, ("变体的文件集合不同", sorted(fa ^ fb))
+    diff = [str(k) for k in sorted(fa) if (a / k).read_bytes() != (b / k).read_bytes()]
+    assert diff == ["money.py"], ("只许改 money.py", diff)
+
+    ma, mb = (a / "money.py").read_text(), (b / "money.py").read_text()
+    assert ma.count("四舍五入") == 2, ma.count("四舍五入")
+    assert mb.count("四舍五入") == 0, "关键词没删干净"
+    # 关键词在**源码**里只出现在 money.py —— 否则这个反事实没有指向性。
+    # （tests/ 里也有这个词，但两个变体的 tests 完全相同，不影响归因。）
+    hits = [p.name for p in a.glob("*.py") if "四舍五入" in p.read_text()]
+    assert hits == ["money.py"], hits
+    thits = [p.name for p in (a / "tests").glob("*.py") if "四舍五入" in p.read_text()]
+    assert thits, "tests 里本该也有这个词（它不随变体变，可作为对照）"
+    # bug 一个字节都没动：两个靶场的 report 测试必须同样是红
+    assert 'return float(d.quantize(Decimal("0.01")))' in mb, "bug 行被动了"
+
+    import json
+    d = json.loads((HERE.parent / "lab" / "tasks.json").read_text())
+    t6b = [t for t in d["tasks"] if t["id"] == "t6b_report_nokw"]
+    assert t6b, "探针任务没登记"
+    t6b = t6b[0]
+    assert t6b.get("fixture") == "repo_nokw", t6b
+    assert t6b.get("probe") is True, "探针不能计入工程基准分"
+    t6 = [t for t in d["tasks"] if t["id"] == "t6_report"][0]
+    assert t6b["test"] == t6["test"] and t6b["prompt"] == t6["prompt"], \
+        "探针的测试与提示必须与 t6 完全一致，否则不是同一个题"
+
+
 def _aware_reports_collateral() -> None:
     """拒绝执行时，必须把"你改过的文件还有别的测试在测它"报出来。
 
@@ -835,6 +876,7 @@ def main() -> int:
         ("新一批能避开旧轮次与旧指纹（--run-base / --code）", _new_batch_can_dodge_history),
         ("--dry 打印的命令与真正执行的一致", _dry_cmd_equals_real_cmd),
         ("拒绝执行时会把\"你弄坏了别的模块\"报出来（aware）", _aware_reports_collateral),
+        ("反事实探针只删了 money.py 里的那四个字", _nokw_probe_is_a_clean_counterfactual),
         ("跑错测试从调用参数数（不从返回文本）", _offtarget_counted_from_calls),
     ):
         check(name, fn)

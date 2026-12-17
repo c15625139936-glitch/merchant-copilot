@@ -148,6 +148,21 @@ def stale_runs(tasks, arm, runs, path=None, base=0):
     return sorted(worst.items(), key=lambda kv: -kv[1])
 
 
+def eval_cmd(task_list: list[str], runs: int, arm: str, flags: list[str],
+             base: int) -> list[str]:
+    """唯一一处拼 evalrun 命令的地方。
+
+    原来 dry 和执行各写一遍，于是 --run-base 只加进了"打印的那条"：
+    表上写着 r10–r14，实际跑的是 r0–r4，覆盖了 5 个轨迹文件。
+    同一件事写两遍就一定会分叉 —— 这类 bug 只有"两边必须逐字相等"的自检能拦住。
+    """
+    cmd = [sys.executable, str(HERE / "evalrun.py")]
+    for t in task_list:
+        cmd += ["--task", t]
+    return cmd + ["--runs", str(runs), "--arm", arm,
+                  "--run-base", str(base)] + flags
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", action="append", required=True)
@@ -179,11 +194,8 @@ def main() -> int:
         print("--dry：只打印命令，不跑。")
         for n in names:
             flags, _ = PRESETS[n]
-            cmd = [sys.executable, str(HERE / "evalrun.py")]
-            for t in args.task:
-                cmd += ["--task", t]
-            cmd += ["--runs", str(args.runs), "--arm", n,
-                "--run-base", str(getattr(args, "run_base", 0))] + flags
+            cmd = eval_cmd(args.task, args.runs, n, flags,
+                           getattr(args, "run_base", 0))
             print("  " + " ".join(cmd))
         return 0
 
@@ -223,10 +235,8 @@ def main() -> int:
 
     for i, n in enumerate(names, 1):
         flags, _ = PRESETS[n]
-        cmd = [sys.executable, str(HERE / "evalrun.py")]
-        for t in args.task:
-            cmd += ["--task", t]
-        cmd += ["--runs", str(args.runs), "--arm", n] + flags
+        cmd = eval_cmd(args.task, args.runs, n, flags,
+                       getattr(args, "run_base", 0))
         print(f"\n>>> [{i}/{len(names)}] 臂 {n}")
         r = subprocess.run(cmd, cwd=HERE.parent)
         if r.returncode == 3:
@@ -235,6 +245,12 @@ def main() -> int:
             print(f"!!! 臂 {n} 因写盘失败中止（退出码 3）。整批停在这里，先清磁盘。")
             print("    已跑出的行会带上同一个指纹；清完重跑这一批，别拿去比较。")
             return 3
+        if r.returncode == 4:
+            # evalrun 的覆盖闸：这批会踩掉已存在的轨迹。这不是"这一臂坏了"，
+            # 是编号算错了，继续跑只会把剩下的旧轨迹也覆盖掉。
+            print(f"!!! 臂 {n} 会覆盖旧轨迹（退出码 4）。整批停在这里。")
+            print("    换 --run-base 开新一批，或确认后加 --force-overwrite。")
+            return 4
         if r.returncode != 0:
             print(f"!!! 臂 {n} 退出码 {r.returncode}，后面的臂继续跑（别让一条坏臂毁掉整批）")
 

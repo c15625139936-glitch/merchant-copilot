@@ -46,7 +46,9 @@ def fake_chat(self, messages):
 
 agent.Agent.chat = fake_chat
 sys.argv = ["evalrun.py"] + sys.argv[2:]
-evalrun.main()
+# 必须把退出码透出来：驱动自己 exit 0 会把 evalrun 的所有闸（磁盘满、覆盖、
+# 旧轮次）在演练里全部变成"通过"。第三十八轮的覆盖事故就藏在这种吞退出码里。
+sys.exit(evalrun.main() or 0)
 '''
 
 
@@ -119,7 +121,8 @@ def main() -> int:
     def run(name: str, script: list[str], extra: list[str], want_pass: bool,
             want_noop_blocks: str = ">=1", want_judge: int = -1) -> None:
         cmd = [sys.executable, str(proj / "_dry.py"), json.dumps(script),
-               "--task", "t6_report", "--runs", "1", "--arm", name] + extra
+               "--task", "t6_report", "--runs", "1", "--arm", name,
+               "--force-overwrite"] + extra
         print(f"\n=== 幕 {name}：{' '.join(extra) or '（默认配置）'}")
         r = subprocess.run(cmd, cwd=proj, capture_output=True, text=True)
         out = r.stdout + r.stderr
@@ -177,13 +180,29 @@ def main() -> int:
     # 幕四：整批演练 —— 两臂 × 每臂 2 局，落进同一个 results.jsonl。
     # 验的是"批量"才有的三件事：两臂共用一个指纹、行数对得上、归因表愿意出表。
     # 用户那台机器上真实翻过车：best 臂跑到一半磁盘满了，表照样出，n=10 是假的。
+    # 覆盖闸本身也要演一遍：同一个 (task, arm, run) 再来一次、不给 --force-overwrite，
+    # 必须 exit 4 且明说会覆盖谁。这是第三十八轮丢 5 个轨迹文件的直接教训。
+    SCRIPT_G = [turn("read_file", path="fmt.py"),
+                turn("edit_file", **EDIT_REAL),
+                "<final>done</final>"]
+    print("\n=== 幕 覆盖闸（不给 --force-overwrite，必须 exit 4）")
+    guard = subprocess.run(
+        [sys.executable, str(proj / "_dry.py"), json.dumps(SCRIPT_G),
+         "--task", "t6_report", "--runs", "1", "--arm", "best"],
+        cwd=proj, capture_output=True, text=True)
+    if guard.returncode != 4:
+        fails.append(f"覆盖闸：期望 exit 4，实际 {guard.returncode}")
+    elif "会覆盖" not in (guard.stdout + guard.stderr):
+        fails.append("覆盖闸：没明说会覆盖哪些文件")
+
     print("\n=== 幕 整批（两臂 × 2 局，同一份 results.jsonl）")
     SCRIPT4 = [turn("read_file", path="fmt.py"),
                turn("edit_file", **EDIT_REAL),
                "<final>done</final>"]
     for name, extra in (("best", []), ("noanchor", ["--no-anchor"])):
         cmd = [sys.executable, str(proj / "_dry.py"), json.dumps(SCRIPT4),
-               "--task", "t6_report", "--runs", "2", "--arm", name] + extra
+               "--task", "t6_report", "--runs", "2", "--arm", name,
+               "--force-overwrite"] + extra
         rr = subprocess.run(cmd, cwd=proj, capture_output=True, text=True)
         if rr.returncode != 0:
             print((rr.stdout + rr.stderr)[-1200:])

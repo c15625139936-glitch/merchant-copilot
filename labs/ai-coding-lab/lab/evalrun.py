@@ -186,10 +186,31 @@ def _add(ap: "argparse.ArgumentParser", *a, **kw):
     return ap.add_argument(*a, **kw)
 
 
+def trace_overwrites(task_ids: list[str], arm: str, runs: int, base: int,
+                     archive=None) -> list[str]:
+    """开跑前先算：这批会踩掉哪些已经存在的轨迹文件。
+
+    轨迹是**可再生但不可恢复**的一手证据 —— 重跑得到的是另一局，不是这一局。
+    第三十八轮就是这么丢了 5 个：`--run-base` 只进了 dry 的命令，实际跑 r0–r4。
+    编号算错这种 bug 会一直有，所以让"覆盖"变成一件必须先说出口的事。
+    """
+    arch = Path(archive) if archive else ARCHIVE
+    out: list[str] = []
+    for tid in task_ids:
+        for k in range(runs):
+            f = arch / f"{tid}__{arm}__r{base + k}.json"
+            if f.exists():
+                out.append(f.name)
+    return out
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     _add(ap, "--task", action="append", help="只跑指定任务 id，可重复")
     _add(ap, "--runs", type=int, default=1, help="每个任务重复次数（用来算 pass@k）")
+    _add(ap, "--force-overwrite", action="store_true",
+                    help="允许覆盖已存在的 traces/<task>__<arm>__r<n>.json"
+                         "（默认拦下：轨迹不可恢复，覆盖前必须先说出口）")
     _add(ap, "--run-base", type=int, default=0,
                     help="轮次编号从几开始。开新一批时用它避开旧沙箱与旧归档"
                          "（traces/<task>__<arm>__r<n>.json 会被同名覆盖）")
@@ -280,6 +301,21 @@ def main() -> None:
 
     FP = code_fp()             # 整批共用一个指纹，写进每一行
     print(f"harness 指纹 {FP}（lab/*.py 内容哈希；混版本的行不能在同一个臂里比较）")
+
+    arm_name = getattr(args, "arm", "") or "default"
+    ov = trace_overwrites([t["id"] for t in tasks], arm_name, args.runs,
+                          int(getattr(args, "run_base", 0) or 0))
+    if ov and not getattr(args, "force_overwrite", False):
+        print(f"\n✗ 这批会覆盖 {len(ov)} 个已存在的轨迹文件：")
+        for x in ov[:6]:
+            print(f"    {x}")
+        if len(ov) > 6:
+            print(f"    ……还有 {len(ov) - 6} 个")
+        print("  轨迹重跑得到的是另一局，不是这一局 —— 覆盖不可恢复。")
+        print("  要么换 --run-base 开新一批，要么确认这些旧局已经不需要了再加 --force-overwrite。")
+        print("  整批 0 秒损失，什么都没跑。")
+        return 4
+
     rows = []
     excep_streak = 0          # 连续"模型调用异常"次数
     for task in tasks:

@@ -503,6 +503,73 @@ def _new_batch_can_dodge_history() -> None:
         __import__("sys").argv = real_argv
 
 
+def _dry_cmd_equals_real_cmd() -> None:
+    """`--dry` 打印的命令必须和真正执行的命令逐字相同。
+
+    这条是被真实事故逼出来的：arms 里 dry 和执行各拼一遍命令，于是
+    `--run-base` 只加进了打印的那条，表上写 r10–r14、实际跑 r0–r4，
+    覆盖了 5 个轨迹文件。凡是"同一件事写两遍"，都必须有这一条。
+    """
+    import contextlib
+    import io
+
+    import arms
+
+    real = {"run": arms.subprocess.run,
+            "preflight": arms.preflight,
+            "power": arms.power_state,
+            "stale": arms.stale_runs}
+
+    class Done:
+        returncode = 0
+
+    seen: list[list[str]] = []
+
+    def fake_run(cmd, **kw):
+        seen.append(list(cmd))
+        return Done()
+
+    arms.subprocess.run = fake_run
+    arms.preflight = lambda *a, **k: []
+    arms.power_state = lambda: "AC"
+    arms.stale_runs = lambda *a, **k: []
+
+    def run(argv):
+        seen.clear()
+        out = io.StringIO()
+        real_argv = __import__("sys").argv
+        __import__("sys").argv = ["arms.py"] + argv
+        try:
+            with contextlib.redirect_stdout(out):
+                arms.main()
+        finally:
+            __import__("sys").argv = real_argv
+        return out.getvalue(), [c for c in seen if c and "evalrun.py" in c[1]]
+
+    try:
+        base_argv = ["--task", "t6_report", "--runs", "5",
+                     "--arms", "judge,best", "--run-base", "10"]
+        dry_out, _ = run(base_argv + ["--dry"])
+        printed = [x.strip() for x in dry_out.splitlines() if "evalrun.py" in x]
+        out2, executed = run(base_argv)
+        assert len(printed) == 2 and len(executed) == 2, (printed, executed)
+        for p_line, cmd in zip(printed, executed):
+            assert p_line == " ".join(cmd), ("打印的和跑的不一样", p_line, cmd)
+        assert all("--run-base" in c and "10" in c for c in executed), executed
+        # best 臂必须带 --single-judge 才算真的和 judge 不同
+        assert any("--single-judge" in c for c in executed), executed
+        assert not any("--single-judge" in c and "judge" not in " ".join(c)
+                       for c in executed)
+        # 不传 --run-base 时不能凭空出现 "--run-base 0" 之外的东西
+        _, no_base = run(["--task", "t6_report", "--runs", "2", "--arms", "best"])
+        assert no_base and "--run-base" in no_base[0], no_base
+    finally:
+        arms.subprocess.run = real["run"]
+        arms.preflight = real["preflight"]
+        arms.power_state = real["power"]
+        arms.stale_runs = real["stale"]
+
+
 def _single_judge_refuses() -> None:
     """裁判唯一化：非目标测试必须被拒绝，且**真的没有去跑它**。
 
@@ -710,6 +777,7 @@ def main() -> int:
         ("红灯之后的动作真数得出来（不是恒 0 的列）", _probe_red_sees_rename),
         ("裁判唯一化：非目标测试被拒绝且真的没跑", _single_judge_refuses),
         ("新一批能避开旧轮次与旧指纹（--run-base / --code）", _new_batch_can_dodge_history),
+        ("--dry 打印的命令与真正执行的一致", _dry_cmd_equals_real_cmd),
         ("跑错测试从调用参数数（不从返回文本）", _offtarget_counted_from_calls),
     ):
         check(name, fn)

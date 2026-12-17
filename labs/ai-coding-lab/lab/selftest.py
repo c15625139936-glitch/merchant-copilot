@@ -667,6 +667,57 @@ def _dry_cmd_equals_real_cmd() -> None:
         arms.stale_runs = real["stale"]
 
 
+def _path_gate_binds_execution_path() -> None:
+    """`path_gate` 必须在"没跑过测试"时放行，跑过之后只放行路径上的文件。
+
+    这道闸要能证明两件事，否则读数没法解释：
+    1) `_last_exec` 为空时**不拦** —— 否则第一次改动就被挡，闸是死锁不是纠偏；
+    2) 有失败之后，路径外的文件改动**不落地**（文件内容逐字节不变），且计数器加一。
+    计数器是前置判据：路拦恒为 0 时后面所有结论都不许解释，所以它必须能被数准。
+    """
+    import tools as T
+    root = Path(tempfile.mkdtemp())
+    (root / "money.py").write_text("X = 1\n")
+    (root / "fmt.py").write_text("Y = 2\n")
+
+    t = T.Tools(root=root, path_gate=True)
+    assert t.path_block == 0, t.path_block
+    # 1) 还没跑过任何测试：放行
+    t._last_exec = set()
+    msg = t.edit_file("money.py", "X = 1", "X = 11")
+    assert "不在最近一次失败的执行路径里" not in msg, msg
+    assert (root / "money.py").read_text() == "X = 11\n"
+    assert t.path_block == 0, "没跑过测试就拦了 —— 这是死锁"
+
+    # 2) 路径是 fmt.py：改 money 必须被拦，且文件不变
+    t._last_exec = {"fmt.py"}
+    before = (root / "money.py").read_text()
+    msg = t.edit_file("money.py", "X = 11", "X = 111")
+    assert "不在最近一次失败的执行路径里" in msg, msg
+    assert "fmt.py" in msg, "拦截文案必须把它该去的地方说出来"
+    assert (root / "money.py").read_text() == before, "被拦了却落地了 —— 闸没生效"
+    assert t.path_block == 1, t.path_block
+
+    # 3) 路径上的文件必须放行
+    msg = t.edit_file("fmt.py", "Y = 2", "Y = 22")
+    assert "不在最近一次失败的执行路径里" not in msg, msg
+    assert (root / "fmt.py").read_text() == "Y = 22\n"
+    assert t.path_block == 1, "放行一次不该加计数"
+
+    # 4) 整文件重写走同一道闸
+    msg = t.write_file("money.py", "X = 999\n")
+    assert "不在最近一次失败的执行路径里" in msg, msg
+    assert (root / "money.py").read_text() == before
+    assert t.path_block == 2, t.path_block
+
+    # 5) 闸关着时一律不拦（这是 best 臂，必须与加闸前逐字节一致）
+    off = T.Tools(root=root, path_gate=False)
+    off._last_exec = {"fmt.py"}
+    off.edit_file("money.py", "X = 11", "X = 12")
+    assert (root / "money.py").read_text() == "X = 12\n"
+    assert off.path_block == 0, off.path_block
+
+
 def _single_judge_refuses() -> None:
     """裁判唯一化：非目标测试必须被拒绝，且**真的没有去跑它**。
 
@@ -878,6 +929,7 @@ def main() -> int:
         ("拒绝执行时会把\"你弄坏了别的模块\"报出来（aware）", _aware_reports_collateral),
         ("反事实探针只删了 money.py 里的那四个字", _nokw_probe_is_a_clean_counterfactual),
         ("跑错测试从调用参数数（不从返回文本）", _offtarget_counted_from_calls),
+        ("path_gate 只放行执行路径上的文件、空路径不拦", _path_gate_binds_execution_path),
     ):
         check(name, fn)
     print()

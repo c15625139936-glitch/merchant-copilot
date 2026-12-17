@@ -199,7 +199,7 @@ class Tools:
                  offpath: bool = False, exec_first: bool = True,
                  noop_gate: bool = True, target_test: str = "",
                  anchor: bool = True, single_judge: bool = False,
-                 aware: bool = False):
+                 aware: bool = False, path_gate: bool = False):
         self.root = Path(root).resolve()
         # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
         # --stack 打开时多给几行 traceback 帧。
@@ -239,6 +239,13 @@ class Tools:
         # 附带块真正吐出去几次。第三十八轮的教训：一个干预"实现了"和"采到数"是两件事，
         # 而表里没有这个数就永远分不清"没效果"和"没触发"。
         self.aware_reports = 0
+        # 只许改"最近一次失败的执行路径里出现过"的文件。
+        # 依据是量出来的：执行路径写着 report.py、fmt.py，它照样去改 money.py
+        # （探针删掉 docstring 里那四个字，money 到访仍 4/5 —— 吸引它的是语义，
+        #  不是词面）。信息层已经给过（exec 路径就在红灯第一行），它不采信；
+        # 所以这一步改成"结构约束"：不在路径上的改动直接不落地。
+        self.path_gate = path_gate
+        self.path_block = 0
         self.judge_refused = 0
         # 对照开关：关掉就退回旧行为（跑错文件也当成"你的失败"）。
         # 下一批 best vs noanchor 只差这一个变量。
@@ -320,6 +327,25 @@ class Tools:
         return clip(f"{path}  第 {start}-{end} 行 / 共 {n} 行\n{body}")
 
     # --- 工具 2：唯一匹配替换（比整文件重写稳一个量级） ---
+    def _path_gate(self, path: str, tool: str) -> str:
+        """不在执行路径上的文件不许改。只在"已经有过一次失败"之后生效。
+
+        还没跑过测试时 `_last_exec` 是空的 —— 那时候不拦，否则它连第一次
+        改动都做不了，闸就从"纠偏"变成"死锁"。
+        """
+        if not (self.path_gate and self._last_exec):
+            return ""
+        name = Path(str(path)).name
+        if name in self._last_exec or str(path).strip() in self._last_exec:
+            return ""
+        self.path_block += 1
+        return (f"✗ 没有执行 {tool} {path}：这个文件不在最近一次失败的执行路径里。\n"
+                f"  那条失败只跑过：{'、'.join(sorted(self._last_exec))}\n"
+                "  断言里的错值是上面这些文件算出来的；它们之外的代码改了也不会让这条失败变色，\n"
+                "  只会让你失去唯一能判断「改对没改对」的信号。\n"
+                f"  → 先 read_file {' 或 '.join(sorted(self._last_exec)[:2])} 看真实内容；\n"
+                "     想知道现在的执行路径，run_tests 一次就会重新算。\n")
+
     def edit_file(self, path: str, old: str, new: str) -> str:
         p = self._p(path)
         if not p.exists():
@@ -328,6 +354,9 @@ class Tools:
             block = self._read_gate(path, "edit_file")
             if block:
                 return block
+        block = self._path_gate(path, "edit_file")
+        if block:
+            return block
         src = p.read_text()
         if old == new:
             return ("ERROR: old 和 new 完全一样，这是空操作——文件不会有任何变化，"
@@ -398,6 +427,9 @@ class Tools:
             block = self._read_gate(path, "write_file（整文件重写，没看过就写等于盲写）")
             if block:
                 return block
+        block = self._path_gate(path, "write_file")
+        if block:
+            return block
         if not p.exists():
             return (f"ERROR: 文件不存在 {path}。write_file 只能重写已有文件，"
                     "不能新建——这个沙箱里不该出现新文件。")

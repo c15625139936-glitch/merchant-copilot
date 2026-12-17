@@ -104,7 +104,7 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
     keys = sorted(by, key=lambda k: (k[0], order.get(k[1], 99), k[1]))
 
     print(f"{'任务':<14}{'臂':<10}{'n':>3}{'通过':>6}{'区间':>13}"
-          f"{'轮数中位/最大':>14}{'fmt.py':>8}{'money':>7}{'闸拦':>6}{'│空改':>6}"
+          f"{'轮数中位/最大':>14}{'fmt.py':>8}{'money':>7}{'闸拦':>6}{'路拦':>6}{'│空改':>6}"
           f"{'跑错':>6}{'裁判拒':>7}{'告知':>6}{'p2p坏':>7}{'提醒':>6}")
     print("-" * 102)
     for k in keys:
@@ -121,6 +121,9 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
         nmon = sum(1 for r in g
                    if any(x.endswith(":money.py") for x in (r.get("touch") or {})))
         gate = sum(r.get("gate_block", 0) for r in g)
+        # 执行路径闸拦了几次。"不在路径上的改动不落地"是不是真的落地被拦，
+        # 只有这一列能证明；0 = 闸没生效，后面的读数全部无效。
+        pblk = sum(r.get("path_block", 0) for r in g)
         noop = sum((r.get("gate_detail") or {}).get("noop", 0) for r in g)
         offp = sum(r.get("offpath_hit", 0) for r in g)
         # 裁判唯一化拒绝了几次。这一列必须能看见：
@@ -142,7 +145,7 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
         offr = max(0, sum(r.get("offtarget", 0) for r in g) - jref)
         print(f"{k[0]:<14}{k[1]:<10}{n:>3}{ok:>6}{f'{lo:.0%}-{hi:.0%}':>13}"
               f"{f'{med:g} / {mx}':>14}{nf:>6}/{n}{nmon:>5}/{n}"
-              f"{gate:>6}{noop:>6}{offr:>6}{jref:>7}{awr:>6}{pbad:>5}/{n}{offp:>6}")
+              f"{gate:>6}{pblk:>6}{noop:>6}{offr:>6}{jref:>7}{awr:>6}{pbad:>5}/{n}{offp:>6}")
 
     # 电源混用时要单独说一句：轮数可以比，秒/轮不能比。
     pset = {r.get("power") for k in keys for r in by[k]}
@@ -151,6 +154,7 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
 
     print("\n读法（按这个顺序看，别从通过率开始）：")
     print("  1. 闸拦 / 提醒 / 裁判拒 为 0 → 这条干预根本没被触发，它不可能有效果，先修触发条件。")
+    print("     （路拦=改动被\"不在执行路径上\"挡了几次；0 就是这道闸没生效）")
     print("     （跑错=真的跑了别的任务的测试；被裁判拒掉的调用不进这一列，进裁判拒列）")
     print("     （告知=拒绝时把「你改过的文件还有哪些测试在测它」报出去几次；0 就是通道没接上）")
     print("     （p2p坏=收尾时把基线绿测试弄坏了几局。判「它有没有顺手弄坏别人」就看这一列）")

@@ -209,6 +209,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     _add(ap, "--task", action="append", help="只跑指定任务 id，可重复")
     _add(ap, "--runs", type=int, default=1, help="每个任务重复次数（用来算 pass@k）")
+    _add(ap, "--path-gate", action="store_true",
+                    help="只许改最近一次失败的执行路径里出现过的文件（不在路径上的改动不落地）")
     _add(ap, "--aware", action="store_true",
                     help="裁判拒绝时附带\"你改过的文件还有哪些测试在测它\"（只报有没有弄坏）")
     _add(ap, "--force-overwrite", action="store_true",
@@ -346,7 +348,8 @@ def main() -> None:
                        noop_gate=getattr(args, "noop_gate", True),
                        anchor=getattr(args, "anchor", True),
                        single_judge=getattr(args, "single_judge", False),
-                       aware=getattr(args, "aware", False))
+                       aware=getattr(args, "aware", False),
+                       path_gate=getattr(args, "path_gate", False))
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -383,6 +386,8 @@ def main() -> None:
                 "anchor": bool(getattr(args, "anchor", True)),
                 "single_judge": bool(getattr(args, "single_judge", False)),
                 "aware": bool(getattr(args, "aware", False)),
+                "path_gate": bool(getattr(args, "path_gate", False)),
+                "path_block": getattr(ag.tools, "path_block", 0),
                 "code": FP,
                 "num_ctx": num_ctx,
                 "compact": sum(1 for t in ag.trace if t.get("type") == "compact"),

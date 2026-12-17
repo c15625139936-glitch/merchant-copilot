@@ -36,6 +36,10 @@ PRESETS: dict[str, tuple[list[str], str]] = {
         ["--single-judge"],
         "比 best 多一个：非目标 run_tests 直接拒绝执行（裁判唯一化）",
     ),
+    "pathgate": (
+        ["--path-gate"],
+        "比 best 多一个：只许改最近一次失败执行路径里的文件（不在路径上的改动不落地）",
+    ),
     "judge_aware": (
         ["--single-judge", "--aware"],
         "比 judge 多一个：拒绝时附带「你改过的文件还有哪些测试在测它」（只报有没有弄坏）",

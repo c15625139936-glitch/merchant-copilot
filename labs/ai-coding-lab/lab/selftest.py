@@ -957,6 +957,60 @@ def _ctx_mismatch_is_visible() -> None:
         __import__("sys").argv = real_argv
 
 
+def _circuit_break_ignores_gates() -> None:
+    """熔断必须分清「模型打转」和「harness 把动作收走了」。
+
+    第四十三轮的事故：`pathgate` 5 局里 3 局 `agent_final` 写"最后一次有新进展在
+    第 0 轮" —— 工作区**一次都没被改过**，因为第一次编辑就被 `path_gate` 拦了。
+    旧口径只看写盘，于是"被拦"和"重读同一行"在它眼里一模一样，连续 6 轮就判死。
+    它当时刚读完 `report.py`、`fmt.py`，正走到正确文件门口。
+
+    这里钉四条：
+    1) 读到**新**文件算新状态（探索期本来就只有读）；
+    2) 重读同一份不算（否则打转永远熔断不了）；
+    3) 被闸拒绝的轮不增加 `blocks`，只累计 `blocked`；
+    4) `blocked` 撞到阈值要停，且文案与 CIRCUIT_BREAK 不同（不然分不清两种死）。
+    """
+    from agent import next_progress
+
+    d0 = "digest-0"
+    states = {(d0, frozenset())}
+
+    # 1) 读到新文件 → 新状态，blocks 清零
+    blocks, progress, blocked, stop = next_progress(
+        states, (d0, frozenset({"fmt.py"})), False, 3, 2, 0, 7)
+    assert (blocks, progress, blocked, stop) == (0, 7, 0, ""), (blocks, progress, blocked, stop)
+    assert (d0, frozenset({"fmt.py"})) in states, "新状态没被记下来，下一轮会重复算新"
+
+    # 2) 重读同一份 → 算打转
+    blocks, progress, blocked, stop = next_progress(
+        states, (d0, frozenset({"fmt.py"})), False, 0, 7, 0, 8)
+    assert (blocks, progress) == (1, 7), (blocks, progress)
+
+    # 3) 被闸拒绝 → blocks 不动，blocked 涨
+    blocks, progress, blocked, stop = next_progress(
+        states, (d0, frozenset({"fmt.py"})), True, 4, 7, 0, 9)
+    assert (blocks, blocked, stop) == (4, 1, ""), (blocks, blocked, stop)
+
+    # 4) 连续被拒到阈值 → 停，且文案可区分
+    blocks, progress, blocked, stop = next_progress(
+        states, (d0, frozenset({"fmt.py"})), True, 4, 7, 5, 14)
+    assert blocked == 6 and "STUCK_ON_GATE" in stop, (blocked, stop)
+    assert "CIRCUIT_BREAK" not in stop, "两种死必须能分开数"
+    assert blocks == 4, "被拒的轮不许污染 blocks"
+
+    # 工具侧：闸拦一次，refusals 必须涨（agent 就是靠这个差值判断"这轮被收走了"）
+    import tools as T
+    root = Path(tempfile.mkdtemp())
+    (root / "money.py").write_text("X = 1\n")
+    (root / "fmt.py").write_text("Y = 2\n")
+    t = T.Tools(root=root, path_gate=True)
+    t._last_exec = {"fmt.py"}
+    assert t.refusals == 0
+    t.edit_file("money.py", "X = 1", "X = 2")
+    assert t.refusals == 1, "闸拦了但 refusals 没涨 —— 熔断会继续把它当打转"
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -987,6 +1041,7 @@ def main() -> int:
         ("跑错测试从调用参数数（不从返回文本）", _offtarget_counted_from_calls),
         ("path_gate 只放行执行路径上的文件、空路径不拦", _path_gate_binds_execution_path),
         ("num_ctx 混档必须现形（臂内拒表 / 臂间警告）", _ctx_mismatch_is_visible),
+        ("熔断分得清打转与被闸拒绝（读新文件也算进展）", _circuit_break_ignores_gates),
     ):
         check(name, fn)
     print()

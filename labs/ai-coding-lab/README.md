@@ -19,7 +19,7 @@ ai-coding-lab/
 │   ├── arms.py             # 一条命令跑完一组对照（每臂只差一个变量），跑完直接出归因表
 │   ├── compare_arms.py     # 按臂对比：通过率 + 轮数 + 到过哪些文件 + 干预触发次数
 │   ├── inspect_edits.py    # 纯读归档：看它在某个文件上提交的 old/new 到底写了什么
-│   ├── selftest.py         # 推送前自检（27 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
+│   ├── selftest.py         # 推送前自检（28 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
 │   ├── dryrun.py           # 离线演练六幕：假模型跑完整链路 + 覆盖闸 + 整批两臂×2 局，不花一分钟
 │   ├── rescan.py           # 只读归档重算归因表：读数可疑时不重跑，对着 trace 复核
 │   ├── probe_loops.py      # P2 读数器：从归档里量打转（振荡/套娃/改在不会被执行的文件上）
@@ -38,7 +38,7 @@ ai-coding-lab/
 一整批 35 分钟一秒没跑（见 RESULTS 第十七轮附记）。
 
 ```bash
-python lab/selftest.py                      # ① 零件级：27 项，不联网不跑模型
+python lab/selftest.py                      # ① 零件级：28 项，不联网不跑模型
 python lab/dryrun.py                        # ② 链路级：假模型跑完整六幕，约一分半
 python lab/arms.py --task t6_report --runs 10 --arms nonoop,best --dry   # ③ 只打印命令
 python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ 真跑（自带预检）
@@ -112,6 +112,10 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
   在测它"（只认 import 行，只报事实，那边的绿不作数）。表里 `告知` 列 = 报出去几次。
 - **`probe_red --final`**：每局只印末次跑测的红灯在点谁。两臂都 FAIL 但
   `p2p` 一真一假时，这一行才是答案（`p2p`=收尾时把本来绿的测试弄坏了）。
+- **熔断的"新状态"= 工作区 + 已读文件集合**，且**被闸拒绝的轮不计入**：
+  只看写盘的话，"被闸拦下"和"重读同一行"一模一样，exploration 期必被误杀
+  （第四十三轮 `pathgate` 3/5 局死在"进展第 0 轮"）。被拒撞 6 次才停，文案是
+  `STUCK_ON_GATE`，与 `CIRCUIT_BREAK` 分开数。
 - **`num_ctx` 不进指纹，所以出表时会查**：`compare_arms` 印每臂的档位，
   **臂内**混两档直接 `exit 2`（n 是假的），**臂间**不同只警告且明说"不能横向比"。
   `evalrun` 会印 `num_ctx` 的来源（命令行 / `LLM_NUM_CTX` / 默认值），

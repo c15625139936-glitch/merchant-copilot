@@ -309,6 +309,40 @@ def compact(messages: list[dict], budget: int = 24000) -> list[dict]:
     return head + trimmed
 
 
+def next_progress(states: set, sig, refused: bool, blocks: int,
+                  progress: int, blocked: int, turn: int,
+                  threshold: int = 6):
+    """熔断的一步推进。返回 (blocks, progress, blocked, 终止原因或空串)。
+
+    第三轮实测把「无新状态」拆成了两件完全不同的事：
+
+    - **模型在原地打转**：撤回、重读同一份文件、反复改同一行 → 该停药。
+    - **harness 把它的动作收走了**：`path_gate` / `read_gate` / 裁判拒绝 →
+      工作区当然不动，但这不是它打转，是它想做的事没被允许。
+
+    这两件事在旧口径里长得一模一样，于是 `pathgate` 臂 r201 被自己的熔断枪毙：
+    t1 读 money、t2 改 money 被拦、t3 读 report、t4 读 fmt、t5 被拦、t6 重读 fmt →
+    连续 6 轮"无新状态"，判定"这一局已经死了"提前结束。
+    而它当时正走到正确文件门口。**用自己造的僵局当死亡证据，是这套读数里最贵的一个错。**
+
+    所以状态指纹扩成「工作区 + 已读过的文件集合」：读到新文件是**真的新信息**
+    （探索期本来就该只有读）；被闸拒绝的轮不计入 `blocks`，只累计 `blocked`，
+    撞到 `threshold` 才结束（文案不同，便于区分两件事）。
+    """
+    if sig not in states:
+        states.add(sig)
+        return 0, turn, 0, ""
+    if refused:
+        blocked += 1
+        if blocked >= threshold:
+            return (blocks, progress, blocked,
+                    f"STUCK_ON_GATE（连续 {blocked} 轮动作全部被闸拒绝，"
+                    f"最后一次有新进展在第 {progress} 轮；"
+                    "工作区一次都没被改过 —— 这是闸造成的僵局，不是模型打转）")
+        return blocks, progress, blocked, ""
+    return blocks + 1, progress, 0, ""
+
+
 class Agent:
     def __init__(self, root, model="qwen2.5-coder:7b-instruct",
                  base_url="http://127.0.0.1:11434/v1", api_key="ollama",
@@ -486,10 +520,13 @@ class Agent:
         bad_out = ""
         seen_calls: dict[str, int] = {}
         reads: dict[str, int] = {}
-        states = {self._state()}   # 走过的所有工作区状态
-        blocks = 0          # 连续多少轮没有产生新状态
+        reads_seen: set[str] = set()      # 已经看过的文件：读到新文件也是一种新状态
+        states = {(self._state(), frozenset())}   # 走过的所有状态（工作区 + 已读集合）
+        blocks = 0          # 连续多少轮模型自己没产生新状态（被闸拒绝的不算，见 next_progress）
+        blocked = 0         # 连续多少轮动作被闸拒绝
         progress = 0        # 最近一次产生新状态的轮次
         wrong_runs = 0      # 跑错测试文件的次数（替它代跑目标测试，限定次数）
+        refused_before = 0   # 上一轮结束时工具累计拒绝次数（用差值判"这一轮被收走了"）
         t0 = time.time()
         pending = 0.0       # 上一轮模型思考耗时，写进这一轮的 trace
 
@@ -581,7 +618,6 @@ class Agent:
                                  f"  ③ undo_edit（path=\"{target}\"）撤回上一次改动，"
                                  "回到上一个还能编译的状态再重做。")
                     obs = "\n".join(parts)
-                    blocks += 1
                 else:
                     seen_calls[sig] = turn
                     last_sig = sig
@@ -614,6 +650,10 @@ class Agent:
                         # 这里不再重复一遍，避免同一句话出现两次、反而稀释掉。
                         elif tried.endswith(".py") and tried != self.target_test:
                             pass
+                    if name == "read_file" and not str(obs).lstrip().startswith("ERROR"):
+                        # 读到新文件 = 新信息。旧口径只看写盘，于是"在读"一律算原地打转，
+                        # 探索期必被熔断（pathgate r201 就是这么死的）。
+                        reads_seen.add(str((spec.get("args") or {}).get("path") or "").strip())
                     if name in ("read_file", "search"):
                         reads[sig] = reads.get(sig, 0) + 1
                         if reads[sig] >= 3:
@@ -640,12 +680,14 @@ class Agent:
             # 熔断：连续若干轮工作区没有出现【新】状态，说明这一局已经死了。
             # 干等 max_turns 只是把 400 秒烧成 580 秒，不产生任何信息。
             # 用状态而不是调用次数：撤回、重读、换一个工具都绕不过它。
-            sig_state = self._state()
-            if sig_state not in states:
-                states.add(sig_state)
-                blocks, progress = 0, turn
-            else:
-                blocks += 1
+            # 这一轮动作有没有被闸收走：工具里的总拒绝数有没有涨。
+            refused = getattr(self.tools, "refusals", 0) > refused_before
+            refused_before = getattr(self.tools, "refusals", 0)
+            sig_state = (self._state(), frozenset(reads_seen))
+            blocks, progress, blocked, stop = next_progress(
+                states, sig_state, refused, blocks, progress, blocked, turn)
+            if stop:
+                return {"ok": False, "turns": turn, "final": stop}
             if blocks >= 6:
                 return {"ok": False, "turns": turn,
                         "final": (f"CIRCUIT_BREAK（连续 {blocks} 轮工作区没有出现新状态，"

@@ -246,6 +246,11 @@ class Tools:
         # 所以这一步改成"结构约束"：不在路径上的改动直接不落地。
         self.path_gate = path_gate
         self.path_block = 0
+        # 所有"闸把动作挡下来、模型请求的东西根本没执行"的总次数。
+        # agent 用它判断这一轮到底是"模型在原地打转"还是"harness 没收走它的动作"——
+        # 这两件事在熔断眼里长得一模一样（工作区都没变），但含义相反：
+        # 前者该停药，后者是 harness 自己造成的，拿它当证据等于杀人。
+        self.refusals = 0
         self.judge_refused = 0
         # 对照开关：关掉就退回旧行为（跑错文件也当成"你的失败"）。
         # 下一批 best vs noanchor 只差这一个变量。
@@ -304,7 +309,7 @@ class Tools:
         cand = [str(x.relative_to(self.root)) for x in self.root.rglob(Path(path).name)]
         cand = [c for c in cand if c != key]      # 自己不用推荐自己
         hint = f"\n  你可能想找：{cand[:5]}" if cand else ""
-        return (f"ERROR: 你还没看过 {path} 现在长什么样，不许直接 {tool}。\n"
+        return self._refuse(f"ERROR: 你还没看过 {path} 现在长什么样，不许直接 {tool}。\n"
                 f"  上一次不看就改的后果是 old 里写着文件里根本不存在的函数名，浪费两轮。\n"
                 f"   → 先 read_file {path}（它是几句话的事），看清真实内容再动手。{hint}")
 
@@ -327,6 +332,11 @@ class Tools:
         return clip(f"{path}  第 {start}-{end} 行 / 共 {n} 行\n{body}")
 
     # --- 工具 2：唯一匹配替换（比整文件重写稳一个量级） ---
+    def _refuse(self, msg: str) -> str:
+        """闸拦下一次改动：计数，然后把话原样返回给模型。"""
+        self.refusals += 1
+        return msg
+
     def _path_gate(self, path: str, tool: str) -> str:
         """不在执行路径上的文件不许改。只在"已经有过一次失败"之后生效。
 
@@ -339,7 +349,7 @@ class Tools:
         if name in self._last_exec or str(path).strip() in self._last_exec:
             return ""
         self.path_block += 1
-        return (f"✗ 没有执行 {tool} {path}：这个文件不在最近一次失败的执行路径里。\n"
+        return self._refuse(f"✗ 没有执行 {tool} {path}：这个文件不在最近一次失败的执行路径里。\n"
                 f"  那条失败只跑过：{'、'.join(sorted(self._last_exec))}\n"
                 "  断言里的错值是上面这些文件算出来的；它们之外的代码改了也不会让这条失败变色，\n"
                 "  只会让你失去唯一能判断「改对没改对」的信号。\n"
@@ -359,11 +369,11 @@ class Tools:
             return block
         src = p.read_text()
         if old == new:
-            return ("ERROR: old 和 new 完全一样，这是空操作——文件不会有任何变化，"
+            return self._refuse("ERROR: old 和 new 完全一样，这是空操作——文件不会有任何变化，"
                     "测试结果也不会变。别在原地改一个看起来变了的东西："
                     f"先 read_file {path} 看现在真实的内容，再改真正该改的那一行。")
         if self.noop_gate and old != new and _skeleton(old) == _skeleton(new):
-            return ("ERROR: 这次改动只动了引号或空白，**行为不会有任何变化**，"
+            return self._refuse("ERROR: 这次改动只动了引号或空白，**行为不会有任何变化**，"
                     "所以测试一定还是红——我没让它落地。\n"
                     "  你替换的是这一行：\n"
                     f"    {old.strip()[:140]}\n"
@@ -435,7 +445,7 @@ class Tools:
                     "不能新建——这个沙箱里不该出现新文件。")
         src = p.read_text()
         if content.strip() == src.strip():
-            return ("ERROR: 你写的内容和文件现在完全一样，空操作，测试不会变。"
+            return self._refuse("ERROR: 你写的内容和文件现在完全一样，空操作，测试不会变。"
                     f"先 read_file {path} 看清现状，或者用 edit_file 只改那一行。")
         old_n = len(src.splitlines())
         p.write_text(content)
@@ -597,6 +607,7 @@ class Tools:
             # 文案说了"没有执行"，spy 里却有那一次调用。
             self.offtarget_hits += 1
             self.judge_refused += 1
+            self.refusals += 1
             inner = self.run_tests(self.target_test)
             head = (f"✗ 没有执行 {path}：本任务只有一个裁判 {self.target_test}。\n"
                     "  仓库里另有一个 bug 的断言几乎一模一样（都是 0.12 vs 0.13），"

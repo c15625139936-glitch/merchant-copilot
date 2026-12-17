@@ -103,6 +103,10 @@ python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ �
   是**同名覆盖**，复用会盖掉上一批的一手证据。旧轮次闸的窗口是 `[base, base+runs)`。
 - **归因表混了旧指纹时用 `--code latest`**：只比最新一代，并打印排除了几行别的版本
   （不许静默排除）。不给 `--code` 时仍拒表 —— 守卫不削弱。
+- **`probe_red --final`**：每局只印末次跑测的红灯在点谁。两臂都 FAIL 但
+  `p2p` 一真一假时，这一行才是答案（`p2p`=收尾时把本来绿的测试弄坏了）。
+- **`跑错` 只算真的跑了**：被裁判拒掉的调用不进这一列（进「裁判拒」）。
+  否则 judge 臂的 12 次企图会看着像 12 次污染。
 - **读数可疑时先 `rescan`，不要重跑**：
   `.venv/bin/python lab/rescan.py --task t6_report`。它只读 `traces/` 与
   `results.jsonl`，用同一套口径重算，几秒出表。**trace 是原始证据，

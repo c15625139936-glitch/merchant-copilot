@@ -471,6 +471,25 @@ def _new_batch_can_dodge_history() -> None:
     assert "只比指纹 NEWFP" in out, out
     assert "排除 10 行" in out, out
 
+    # 跑错列只算真的跑了：judge 臂 12 次企图全被拒 → 跑错必须是 0、裁判拒 12。
+    # 两边都记的话同一件事被数两次，而且 judge 会看着像"污染了 12 次"。
+    two = [{"task": "t6_report", "arm": "best", "run": 1, "passed": False,
+            "code": "C", "turns": 8, "touch": {}, "gate_block": 0,
+            "gate_detail": {}, "offpath_hit": 0, "offtarget": 20,
+            "power": "AC", "judge_refused": 0},
+           {"task": "t6_report", "arm": "judge", "run": 1, "passed": False,
+            "code": "C", "turns": 8, "touch": {}, "gate_block": 0,
+            "gate_detail": {}, "offpath_hit": 0, "offtarget": 12,
+            "power": "AC", "judge_refused": 12}]
+    buf2 = io.StringIO()
+    with contextlib.redirect_stdout(buf2):
+        compare_arms.report(two, ["judge", "best"])
+    lines = [x for x in buf2.getvalue().splitlines() if "judge " in x or "best " in x]
+    jl = [x for x in lines if x.startswith("t6_report     judge")][0].split()
+    bl = [x for x in lines if x.startswith("t6_report     best")][0].split()
+    assert jl[-3] == "0" and jl[-2] == "12", jl      # 跑错=0 裁判拒=12
+    assert bl[-3] == "20", bl                        # 没被拒的臂照旧数实跑
+
     # 不给 --code 时仍必须拒表（守卫不能被削弱成"默认只比最新"）
     __import__("sys").argv = ["compare_arms.py", "t6_report"]
     try:
@@ -573,6 +592,26 @@ def _probe_red_sees_rename() -> None:
                "edit_file", path="a.py", old="ab", new="a")},
            {"turn": 2, "type": "observation", "text": "ok"}]
     assert probe_red._scan(tr2)["red_edits"] == 0, probe_red._scan(tr2)
+
+    # --final：末态那一屏的红灯点的是谁。两臂都 FAIL 但 p2p 一真一假时，
+    # 不看这一行就是在猜"它到底弄坏了谁"。
+    import subprocess as sp
+    tmpd = Path(tempfile.mkdtemp())
+    (tmpd / "t6_report__best__r10.json").write_text(__import__("json").dumps(
+        tr + [{"turn": 6, "type": "observation",
+               "text": "FAILED tests/test_contract.py::test_total\n1 failed, 2 passed"}],
+        ensure_ascii=False))
+    (tmpd / "t6_report__judge__r10.json").write_text(__import__("json").dumps(
+        tr + [{"turn": 6, "type": "observation", "text": "3 passed in 0.2s"}],
+        ensure_ascii=False))
+    o = sp.run([__import__("sys").executable, "lab/probe_red.py",
+                "--dir", str(tmpd), "--final"],
+               capture_output=True, text=True)
+    assert o.returncode == 0, o.stderr
+    assert "tests/test_contract.py::test_total" in o.stdout, o.stdout
+    assert "3 passed" in o.stdout, o.stdout
+    assert "--final" in sp.run([__import__("sys").executable, "lab/probe_red.py",
+                                "--help"], capture_output=True, text=True).stdout
 
     # 「改回」必须认得出精确反向（t6 r1 的 t12 就是这种），且 --hit 能定位到行
     fix_old = 'quantize(Decimal("0.01"))'

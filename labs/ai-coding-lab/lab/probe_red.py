@@ -200,6 +200,8 @@ def main() -> int:
     ap.add_argument("--run", type=int, default=None, help="只看某一局")
     ap.add_argument("--hit", default="",
                     help="统计每局有多少次编辑的 old 里含这段代码（判断它到底动了哪一行）")
+    ap.add_argument("--final", action="store_true",
+                    help="每局只印最后一次跑测的红灯在点谁（判 p2p 差异时用）")
     ap.add_argument("--seq", action="store_true",
                     help="逐轮时间线：每轮做了什么 + 这次跑测试是红是绿、跑的哪个路径")
     args = ap.parse_args()
@@ -233,10 +235,34 @@ def main() -> int:
             skipped += 1
             continue
         st = _scan(trace, hit=args.hit)
+        if args.final and st is not None:
+            # 最后一次跑测的 observation：红灯到底点了哪个文件/哪条断言。
+            # 用在"两个臂末态都是 FAIL，但一个 p2p=True 一个 False"的时候 ——
+            # 那是"收尾时有没有把本来绿的测试弄坏"，不看原文就是猜。
+            obs = _obs(trace)
+            last = ""
+            for k in sorted(obs):
+                if "failed" in obs[k] or "passed" in obs[k]:
+                    last = obs[k]
+            st["_final"] = last
         if st is None:
             skipped += 1
             continue
         rows.append((task, arm, run, st, outs.get((task, arm, run))))
+
+    if args.final:
+        for task, arm, run, st, ok in (rows if not args.top else rows[:args.top]):
+            print(f"\n--- {task} {arm} r{run}  轮={st['turns']}  "
+                  f"末态={'PASS' if ok else 'FAIL'}")
+            txt = st.get("_final") or ""
+            if not txt:
+                print("    （这一局没有跑测记录）")
+                continue
+            hits = [x.strip() for x in txt.splitlines()
+                    if "FAILED" in x or ".py::" in x or x.strip().startswith("E ")]
+            for x in (hits[:6] or [x.strip() for x in txt.splitlines()[:4]]):
+                print("    " + x[:150])
+        return 0
 
     if args.seq:
         seq_rows = rows if not args.top else rows[:args.top]

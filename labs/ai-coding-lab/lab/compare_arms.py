@@ -123,12 +123,17 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
         gate = sum(r.get("gate_block", 0) for r in g)
         noop = sum((r.get("gate_detail") or {}).get("noop", 0) for r in g)
         offp = sum(r.get("offpath_hit", 0) for r in g)
-        # 跑错测试文件：它跑的是别的任务的测试（两端断言长得几乎一样），
-        # 于是红灯被当成"我的修改失败"。r5 的整条死链就起于此。
-        offr = sum(r.get("offtarget", 0) for r in g)
         # 裁判唯一化拒绝了几次。这一列必须能看见：
         # 判据第一条就是"judge_refused ≥1"，表里没有它，等于让人盲跑。
         jref = sum(r.get("judge_refused", 0) for r in g)
+        # 跑错测试文件：它跑的是别的任务的测试（两端断言长得几乎一样），
+        # 于是红灯被当成"我的修改失败"。r5 的整条死链就起于此。
+        #
+        # 口径：只算**真的跑了**的。judge 臂里被拒掉的调用根本没进 pytest，
+        # 记在"裁判拒"列；两边都记会让同一件事被数两次，而且 12 会看着像 12 次污染。
+        # （offtarget 的口径 = 路径不在全量目录且 ≠ 目标测试，与拒绝判据同一个谓词，
+        #   所以相减是精确的，不是估算。）
+        offr = max(0, sum(r.get("offtarget", 0) for r in g) - jref)
         print(f"{k[0]:<14}{k[1]:<10}{n:>3}{ok:>6}{f'{lo:.0%}-{hi:.0%}':>13}"
               f"{f'{med:g} / {mx}':>14}{nf:>6}/{n}{nmon:>5}/{n}"
               f"{gate:>6}{noop:>6}{offr:>6}{jref:>7}{offp:>6}")
@@ -140,6 +145,7 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
 
     print("\n读法（按这个顺序看，别从通过率开始）：")
     print("  1. 闸拦 / 提醒 / 裁判拒 为 0 → 这条干预根本没被触发，它不可能有效果，先修触发条件。")
+    print("     （跑错=真的跑了别的任务的测试；被裁判拒掉的调用不进这一列，进裁判拒列）")
     print("     （空改=语义空改动闸，读后=读后改闸；动手前确认那个 0 不是计数器看不见它）")
     print("  2. 轮数中位没有变化 → 信号没进入决策。这与通过率无关，先看这一列。")
     print("  3. 通过率差异要压在 95% 区间上看；n=10 时 10% 和 20% 是同义词。")

@@ -901,6 +901,62 @@ def _compact_budget_from_num_ctx() -> None:
     assert not ag.trace, "没超预算却记了压缩事件"
 
 
+def _ctx_mismatch_is_visible() -> None:
+    """num_ctx 不进指纹，所以混档必须在表上现形，不能靠人记得。
+
+    第四十三轮的事故：`best` 5 局 16384，`pathgate` 前 2 局 8192 —— 新终端没有
+    重新 `export LLM_NUM_CTX`，`evalrun` 退回默认 8192，预算从 15728 掉到 7864 字符。
+    两臂并排，指纹一样，表看不出任何异常，而那 2 局的读数根本没有可比性。
+
+    这里钉三条：
+    1) `ctx_spread` 能数出每臂用过的档位；
+    2) **臂内**混两档 → 拒表（n 是假的，必须 exit 2，不能只是警告）；
+    3) **臂间**不同 → 只警告，但要把每臂的档位印出来（拒表就没人看得到表了）。
+    """
+    import contextlib
+    import io
+
+    import compare_arms
+
+    rows = ([{"task": "t6_report", "arm": "best", "run": i, "passed": False,
+              "turns": 20, "num_ctx": 16384} for i in range(5)]
+            + [{"task": "t6_report", "arm": "pathgate", "run": i, "passed": False,
+                "turns": 3, "num_ctx": 8192} for i in range(2)])
+    assert compare_arms.ctx_spread(rows) == {"best": {16384}, "pathgate": {8192}}
+
+    tmp = Path(tempfile.mkdtemp())
+    rj = tmp / "results.jsonl"
+    rj.write_text("")
+    real_results, real_argv = compare_arms.RESULTS, __import__("sys").argv
+    compare_arms.RESULTS = rj
+    __import__("sys").argv = ["compare_arms.py", "t6_report"]
+    try:
+        # 3) 臂间不同：出表，但必须同时印出两臂的档位和"不能横向比"
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            compare_arms.report(rows)
+        out = buf.getvalue()
+        assert "best=16384" in out and "pathgate=8192" in out, out
+        assert "不能横向比" in out, out
+        assert "t6_report" in out, "臂间不同不该拒表"
+
+        # 2) 臂内混档：直接 exit 2（SystemExit），且不许打出数据行
+        mixed = rows + [{"task": "t6_report", "arm": "pathgate", "run": 9,
+                         "passed": False, "turns": 6, "num_ctx": 16384}]
+        buf = io.StringIO()
+        code = 0
+        try:
+            with contextlib.redirect_stdout(buf):
+                compare_arms.report(mixed)
+        except SystemExit as e:
+            code = e.code
+        assert code == 2, code
+        assert "两个以上 num_ctx" in buf.getvalue(), buf.getvalue()
+    finally:
+        compare_arms.RESULTS = real_results
+        __import__("sys").argv = real_argv
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -930,6 +986,7 @@ def main() -> int:
         ("反事实探针只删了 money.py 里的那四个字", _nokw_probe_is_a_clean_counterfactual),
         ("跑错测试从调用参数数（不从返回文本）", _offtarget_counted_from_calls),
         ("path_gate 只放行执行路径上的文件、空路径不拦", _path_gate_binds_execution_path),
+        ("num_ctx 混档必须现形（臂内拒表 / 臂间警告）", _ctx_mismatch_is_visible),
     ):
         check(name, fn)
     print()

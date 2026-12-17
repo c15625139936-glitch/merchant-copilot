@@ -285,9 +285,18 @@ def main() -> None:
               "整轮会退化成纯文本。除非你先跑 probe_tools.py 看到 A 就通，"
               "否则默认的文本协议才是能用的那条。\n")
     num_ctx = args.num_ctx or int(os.getenv("LLM_NUM_CTX") or 8192)
+    # 来源必须说出口。第四十三轮：新开一个终端没重新 export，退回默认 8192，
+    # 预算从 15728 掉到 7864 字符，而 num_ctx **不进指纹** —— 5 局 16384 和
+    # 2 局 8192 在表上并排、看不出任何异常。静默取默认值就是这种账的来源。
+    src = ("命令行" if args.num_ctx
+           else ("LLM_NUM_CTX" if os.getenv("LLM_NUM_CTX") else "默认值"))
     budget = token_budget_chars(num_ctx)
-    print(f"上下文预算 {budget} 字符（num_ctx={num_ctx} ×0.6 ×{CHARS_PER_TOKEN}）"
-          f"—— 超过它就压缩；低于它说明这一局根本用不到上限")
+    print(f"上下文预算 {budget} 字符（num_ctx={num_ctx} ×0.6 ×{CHARS_PER_TOKEN}，"
+          f"来源：{src}）—— 超过它就压缩；低于它说明这一局根本用不到上限")
+    if src == "默认值":
+        print("⚠ num_ctx 用的是默认 8192（没给 --num-ctx，也没有 LLM_NUM_CTX）。"
+              "本机实验配置是 16384：换终端后忘了 export 就会落到这里，"
+              "而它不进指纹，混进同一臂里表上看不出来。确认要跑再继续。")
     fix_root = (HERE.parent / "fixtures" / spec["fixture"]
                 if spec.get("fixture") else FIXTURE)
     green_before = baseline_green(spec["all_tests"], fix_root)

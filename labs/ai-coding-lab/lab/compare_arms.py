@@ -48,6 +48,24 @@ def _want_code() -> str:
     return ""
 
 
+def ctx_spread(rows: list[dict]) -> dict[str, set]:
+    """每个臂用过的 `num_ctx`。
+
+    上下文档位**不进 harness 指纹**（指纹只哈希 `lab/*.py` 的内容），所以
+    "同一个指纹、不同 num_ctx" 的批次在表上完全看不出来。第四十三轮就是这么
+    撞上的：`best` 5 局是 16384，`pathgate` 前 2 局是 8192（新开的终端没有重新
+    `export LLM_NUM_CTX`，退回默认值），两臂并排比轮数、比到访，
+    差的那一档全在预算上，跟干预无关。
+
+    一条读数只在**同一 num_ctx** 下才有意义，所以这件事必须摊到表上，不能只活在
+    别人的记忆里。这里只负责统计：臂内混档 → 拒表（n 假）；臂间不同 → 只警告。
+    """
+    per: dict[str, set] = defaultdict(set)
+    for r in rows:
+        per[r.get("arm") or "（早期批次）"].add(r.get("num_ctx"))
+    return per
+
+
 def report(rows: list[dict], arms: list[str] | None = None) -> None:
     """把结果行打成归因表。抽出来是为了让 rescan.py 能复用同一套口径 ——
 
@@ -95,6 +113,22 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
         # 必须真的让进程非 0 退出：report() 的返回值没人看，
         # 而"出了警告但退出码 0"会被 arms.py 当成正常结束。
         raise SystemExit(2)
+
+    # 上下文档位：臂内混档 → n 假，拒表；臂间不同 → 警告（同批不可比）。
+    ctx = ctx_spread(rows)
+    bad_ctx = {k: v for k, v in ctx.items() if len(v) > 1}
+    if bad_ctx:
+        print("✗ 这些臂里用了两个以上 num_ctx，n 不可信，不出表：")
+        for a, v in bad_ctx.items():
+            print(f"    {a}：{sorted(str(x) for x in v)}")
+        print("\n  多半是臂跑到一半换了终端 / 没重新 export LLM_NUM_CTX。")
+        print("  处理：把那一臂在同一 num_ctx 下重跑满 n（旧行搬到别处，别删）。")
+        raise SystemExit(2)
+    label = {a: next(iter(v)) for a, v in ctx.items()}
+    print("上下文 num_ctx：" + "  ".join(f"{a}={label[a]}" for a in label))
+    if len({str(x) for x in label.values()}) > 1:
+        print("⚠ 臂之间 num_ctx 不同：这张表**不能横向比**。轮数、到访、压缩次数"
+              "都受预算支配，差的那一档归因不到干预上。")
 
     by = defaultdict(list)
     for r in rows:

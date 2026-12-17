@@ -105,7 +105,7 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
 
     print(f"{'任务':<14}{'臂':<10}{'n':>3}{'通过':>6}{'区间':>13}"
           f"{'轮数中位/最大':>14}{'fmt.py':>8}{'money':>7}{'闸拦':>6}{'│空改':>6}"
-          f"{'跑错':>6}{'裁判拒':>7}{'提醒':>6}")
+          f"{'跑错':>6}{'裁判拒':>7}{'告知':>6}{'p2p坏':>7}{'提醒':>6}")
     print("-" * 102)
     for k in keys:
         g = by[k]
@@ -126,6 +126,12 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
         # 裁判唯一化拒绝了几次。这一列必须能看见：
         # 判据第一条就是"judge_refused ≥1"，表里没有它，等于让人盲跑。
         jref = sum(r.get("judge_refused", 0) for r in g)
+        # "你弄坏了别的模块"这条事实报出去几次。为 0 = 通道没接上，
+        # 那么 p2p 不变就只是"它还是不知道"，不是"知道了也没用"。
+        awr = sum(r.get("aware_reports", 0) for r in g)
+        # 收尾时把基线绿测试弄坏了几局。判据"p2p 失败率"直接看这一列，
+        # 否则只能回到 results.jsonl 手抠，表就白打了。
+        pbad = sum(1 for r in g if r.get("pass_to_pass") is False)
         # 跑错测试文件：它跑的是别的任务的测试（两端断言长得几乎一样），
         # 于是红灯被当成"我的修改失败"。r5 的整条死链就起于此。
         #
@@ -136,7 +142,7 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
         offr = max(0, sum(r.get("offtarget", 0) for r in g) - jref)
         print(f"{k[0]:<14}{k[1]:<10}{n:>3}{ok:>6}{f'{lo:.0%}-{hi:.0%}':>13}"
               f"{f'{med:g} / {mx}':>14}{nf:>6}/{n}{nmon:>5}/{n}"
-              f"{gate:>6}{noop:>6}{offr:>6}{jref:>7}{offp:>6}")
+              f"{gate:>6}{noop:>6}{offr:>6}{jref:>7}{awr:>6}{pbad:>5}/{n}{offp:>6}")
 
     # 电源混用时要单独说一句：轮数可以比，秒/轮不能比。
     pset = {r.get("power") for k in keys for r in by[k]}
@@ -146,6 +152,8 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
     print("\n读法（按这个顺序看，别从通过率开始）：")
     print("  1. 闸拦 / 提醒 / 裁判拒 为 0 → 这条干预根本没被触发，它不可能有效果，先修触发条件。")
     print("     （跑错=真的跑了别的任务的测试；被裁判拒掉的调用不进这一列，进裁判拒列）")
+    print("     （告知=拒绝时把「你改过的文件还有哪些测试在测它」报出去几次；0 就是通道没接上）")
+    print("     （p2p坏=收尾时把基线绿测试弄坏了几局。判「它有没有顺手弄坏别人」就看这一列）")
     print("     （空改=语义空改动闸，读后=读后改闸；动手前确认那个 0 不是计数器看不见它）")
     print("  2. 轮数中位没有变化 → 信号没进入决策。这与通过率无关，先看这一列。")
     print("  3. 通过率差异要压在 95% 区间上看；n=10 时 10% 和 20% 是同义词。")

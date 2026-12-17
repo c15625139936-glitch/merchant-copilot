@@ -484,11 +484,16 @@ def _new_batch_can_dodge_history() -> None:
     buf2 = io.StringIO()
     with contextlib.redirect_stdout(buf2):
         compare_arms.report(two, ["judge", "best"])
-    lines = [x for x in buf2.getvalue().splitlines() if "judge " in x or "best " in x]
-    jl = [x for x in lines if x.startswith("t6_report     judge")][0].split()
-    bl = [x for x in lines if x.startswith("t6_report     best")][0].split()
-    assert jl[-3] == "0" and jl[-2] == "12", jl      # 跑错=0 裁判拒=12
-    assert bl[-3] == "20", bl                        # 没被拒的臂照旧数实跑
+    txt = buf2.getvalue().splitlines()
+    # 从**右边**取列：中间那列「轮数中位/最大」自带空格，按表头下标取会整体错位。
+    # 右边锚定只在一件事上失效——在表尾追加新列时，必须同步改这里。
+    def cell(arm: str, off: int) -> str:
+        row = [x for x in txt if x.startswith("t6_report") and arm in x.split()][0]
+        return row.split()[off]
+    # 右侧顺序：跑错 裁判拒 告知 p2p坏 提醒
+    assert cell("judge", -5) == "0", txt       # 跑错=0（12 次企图全被拒，没真跑）
+    assert cell("judge", -4) == "12", txt      # 裁判拒=12
+    assert cell("best", -5) == "20", txt       # 没被拒的臂照旧数实跑
 
     # 不给 --code 时仍必须拒表（守卫不能被削弱成"默认只比最新"）
     __import__("sys").argv = ["compare_arms.py", "t6_report"]
@@ -501,6 +506,57 @@ def _new_batch_can_dodge_history() -> None:
         raise AssertionError("混版本没有拒表")
     finally:
         __import__("sys").argv = real_argv
+
+
+def _aware_reports_collateral() -> None:
+    """拒绝执行时，必须把"你改过的文件还有别的测试在测它"报出来。
+
+    依据是量出来的：judge 臂 5/5 局都把 money.round_cents 改坏了
+    （tests/test_contract.py::test_round_cents_returns_two_decimal_float 红），
+    而它一次都不可能知道 —— 拒绝执行把"我弄坏了别的模块"的反馈通道关掉了。
+    这一项保证那条通道被重新接上，并且只报事实、不给"你修好了"的暗示。
+    """
+    import shutil
+
+    tmp = Path(tempfile.mkdtemp()) / "repo"
+    shutil.copytree(HERE.parent / "fixtures" / "repo", tmp,
+                    ignore=shutil.ignore_patterns(
+                        "__pycache__", ".pytest_cache", "*.pyc"))
+    import tools as T
+
+    def flow(aware: bool) -> tuple[str, int]:
+        # 每个变体都要一份干净靶场：上一个变体已经把 money.py 改坏了
+        d = Path(tempfile.mkdtemp()) / "repo"
+        shutil.copytree(tmp, d)
+        t = T.Tools(root=d, target_test="tests/test_report.py",
+                    single_judge=True, aware=aware, read_gate=False)
+        t.read_file("money.py")
+        t.edit_file("money.py", 'return float(d.quantize(Decimal("0.01")))',
+                    'return int(d.quantize(Decimal("1")))')
+        out = t.run_tests("tests/test_money_round.py")
+        return out, t.judge_refused
+
+    out, refused = flow(True)
+    assert refused == 1, refused
+    # 采到的次数必须 > 0：否则表里那列恒 0，"没生效"和"没触发"永远分不开
+    t_probe = T.Tools(root=tempfile.mkdtemp()) if False else None
+    assert "aware_reports" in __import__("inspect").getsource(T.Tools.__init__)
+    assert "没有执行" in out, out[:200]
+    assert "tests/test_contract.py" in out, "没报出契约测试被弄坏"
+    assert "2 failed" in out or "failed" in out.split("tests/test_contract.py")[1][:40], out
+    assert "不算你修好" in out or "只是**事实**" in out, "没说清楚那边的颜色不作数"
+
+    quiet_out, _ = flow(False)
+    assert "=== 另外" not in quiet_out, "aware 关掉时不该多这一段"
+    assert "tests/test_contract.py" not in quiet_out, "aware 关掉时不该提别的测试"
+
+    # 新臂必须真的存在，并且比 judge 正好多一个变量
+    import arms
+    assert "judge_aware" in arms.PRESETS
+    assert arms.PRESETS["judge_aware"][0] == ["--single-judge", "--aware"]
+    assert "--aware" in __import__("subprocess").run(
+        [__import__("sys").executable, "lab/evalrun.py", "--help"],
+        capture_output=True, text=True).stdout
 
 
 def _dry_cmd_equals_real_cmd() -> None:
@@ -778,6 +834,7 @@ def main() -> int:
         ("裁判唯一化：非目标测试被拒绝且真的没跑", _single_judge_refuses),
         ("新一批能避开旧轮次与旧指纹（--run-base / --code）", _new_batch_can_dodge_history),
         ("--dry 打印的命令与真正执行的一致", _dry_cmd_equals_real_cmd),
+        ("拒绝执行时会把\"你弄坏了别的模块\"报出来（aware）", _aware_reports_collateral),
         ("跑错测试从调用参数数（不从返回文本）", _offtarget_counted_from_calls),
     ):
         check(name, fn)

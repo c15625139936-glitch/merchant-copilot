@@ -317,14 +317,14 @@ class Agent:
                  native=False, repo_map=False, stack=False,
                  exec_trace=True, read_gate=False,
                  offpath=False, exec_first=True, noop_gate=True,
-                 single_judge=False):
+                 single_judge=False, aware=False):
         from openai import OpenAI  # 延迟导入，方便离线 mock 测试
         self.root = Path(root).resolve()
         self.tools = Tools(self.root, stack=stack, exec_trace=exec_trace,
                      read_gate=read_gate, offpath=offpath,
                      exec_first=exec_first, noop_gate=noop_gate,
                      target_test=target_test, anchor=anchor,
-                     single_judge=single_judge)
+                     single_judge=single_judge, aware=aware)
         self.model = model
         # 超时是必须的：openai 客户端默认 600 秒/次、重试 2 次，Ollama 一旦卡住
         # 单个回合就能吃掉 30 分钟，24 轮 = 12 小时。这批实验最贵的东西是用户的

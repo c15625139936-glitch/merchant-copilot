@@ -208,6 +208,8 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     _add(ap, "--task", action="append", help="只跑指定任务 id，可重复")
     _add(ap, "--runs", type=int, default=1, help="每个任务重复次数（用来算 pass@k）")
+    _add(ap, "--aware", action="store_true",
+                    help="裁判拒绝时附带\"你改过的文件还有哪些测试在测它\"（只报有没有弄坏）")
     _add(ap, "--force-overwrite", action="store_true",
                     help="允许覆盖已存在的 traces/<task>__<arm>__r<n>.json"
                          "（默认拦下：轨迹不可恢复，覆盖前必须先说出口）")
@@ -340,7 +342,8 @@ def main() -> None:
                        exec_first=getattr(args, "exec_first", False),
                        noop_gate=getattr(args, "noop_gate", True),
                        anchor=getattr(args, "anchor", True),
-                       single_judge=getattr(args, "single_judge", False))
+                       single_judge=getattr(args, "single_judge", False),
+                       aware=getattr(args, "aware", False))
             try:
                 res = ag.run(task["prompt"])
             except Exception as e:      # 模型没起、网络断了，别让整轮崩掉
@@ -376,12 +379,14 @@ def main() -> None:
                 "noop_gate": bool(getattr(args, "noop_gate", True)),
                 "anchor": bool(getattr(args, "anchor", True)),
                 "single_judge": bool(getattr(args, "single_judge", False)),
+                "aware": bool(getattr(args, "aware", False)),
                 "code": FP,
                 "num_ctx": num_ctx,
                 "compact": sum(1 for t in ag.trace if t.get("type") == "compact"),
                 # 裁判唯一化拒绝了几次。跑错的调用被拒之后不该再算"跑错"，
                 # 所以这两个数要分开看：一个是"它想去哪"，一个是"它被拦住几次"。
                 "judge_refused": getattr(ag.tools, "judge_refused", 0),
+                "aware_reports": getattr(ag.tools, "aware_reports", 0),
                 "arm": getattr(args, "arm", ""),
                 "fail_to_pass": ok_fail, "pass_to_pass": ok_reg,
                 "turns": res["turns"], "agent_final": res["final"],

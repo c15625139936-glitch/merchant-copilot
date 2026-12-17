@@ -2316,3 +2316,53 @@ best 跑错 20，两列这才可比。selftest 第 19 项钉住（12 企图 + 0 
 
 `judge` 5 局全部 `p2p=False` → `passed = f2p and p2p` 恒假 → 无论修没修对都通过不了。
 补到 10 局不会有新信息。**裁判唯一化：轮数有效（16→10）、通过率为零且被自身副作用锁死。**
+
+## 第四十轮：机制坐实，干预 `judge_aware` 预登记（**尚未跑**）
+
+第三十九轮那个假设，用 `results.jsonl` 的 `detail` 一查就实了：
+
+```
+judge 0..4  p2p=False  FAILED tests/test_report.py::test_half_up_on_item
+                       FAILED tests/test_contract.py::test_round_cents_returns_two_decimal_float
+best  0..4  p2p=True   只有 test_report.py::test_half_up_on_item
+```
+
+`test_contract.py::test_round_cents_returns_two_decimal_float` 是 **`money.round_cents` 的契约测试**。
+judge 五局**每一局都把 `money.round_cents` 改坏了**，而它一次都不可能知道 ——
+拒绝执行 `tests/test_money_round.py`，顺带把"我弄坏了 money"的唯一反馈通道关掉了。
+`sandbox` 已被同名覆盖，但 `detail` 是判分时独立跑的，证据还在。
+
+### 干预：`judge_aware` = `judge` + 拒绝时把"你碰过的模块还有谁在测"报出来
+
+拒绝文案后追加一段（**只报事实，不给"你修好了"的暗示**）：
+
+```
+=== 另外：你这一局改过 money.py，这些测试也在测它 ===
+  tests/test_contract.py：2 failed, 5 passed in 0.07s
+  tests/test_money_round.py：1 failed, 1 passed in 0.03s
+  tests/test_money_split.py：2 failed in 0.04s
+  这只是**事实**：那一列红说明你顺手弄坏了别的模块，绿也不代表你的任务修好了。
+  要一次看全就往 run_tests 传 tests。
+```
+
+- 关系只认 **`import` 行**（`from money import ...`），不按文件名相似去猜 ——
+  "找最像的"正是这个仓库最初骗到它的方式。
+- 绿仍然不作数：文案明写，且不改成"目标测试通过"。
+
+### 预登记判据（先写死，跑之前不改）
+
+| # | 判据 | 门槛 | 依据 |
+|---|---|---|---|
+| 1 | `告知` 触发 | ≥ 1/局（5 局 ≥5） | 0 就是通道没接上，"没效果"无从谈起 |
+| 2 | `p2p坏` 局数 | ≤ 2/5 | judge 是 5/5，压不下去就是它不采信 |
+| 3 | 轮数中位 | ≤ 14 | judge 10，多跑别人的测试给 +4 预算 |
+| — | 通过率 | **不作判据** | t6 150 局才过 4 次，5 局看不出来 |
+
+三种失败形态分开读：`告知=0` → 接线错；`告知≥5 且 p2p坏=5/5` → 通道有了它不用，
+下一个变量才是措辞/位置；`p2p坏≤2/5 但轮数>14` → 它看懂了但在替别人擦屁股，代价过大。
+
+### 仪器：两个新列
+
+- `告知`：附带块真正吐出去几次。没有这一列，"没效果"和"没触发"永远分不开。
+- `p2p坏`：收尾时弄坏基线绿测试的局数。判据 2 直接看它，不用回 `results.jsonl` 手抠。
+  为了它把 `compare_arms` 的表尾又加宽了，selftest 的右侧锚定下标同步改。

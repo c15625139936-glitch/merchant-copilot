@@ -198,7 +198,8 @@ class Tools:
                  exec_trace: bool = True, read_gate: bool = False,
                  offpath: bool = False, exec_first: bool = True,
                  noop_gate: bool = True, target_test: str = "",
-                 anchor: bool = True, single_judge: bool = False):
+                 anchor: bool = True, single_judge: bool = False,
+                 aware: bool = False):
         self.root = Path(root).resolve()
         # 失败摘要里要不要带调用栈。默认关，保证历史基线可比；
         # --stack 打开时多给几行 traceback 帧。
@@ -229,6 +230,15 @@ class Tools:
         # 而模型会拿「别人的绿」当成功信号（best r1 t10 绿 → t14 撤销正确修复）。
         # 信息层已经用尽，这里改成不给。
         self.single_judge = single_judge
+        # 拒绝执行别的测试时，要不要把"你改过的文件还有哪些测试在测它"一起报出来。
+        # 理由只有一个，而且是量出来的：judge 臂 5/5 局都把 money.round_cents 改坏了
+        # （tests/test_contract.py::test_round_cents_returns_two_decimal_float 红），
+        # 而它永远不知道 —— 拒绝执行等于把"我弄坏了别的模块"的唯一反馈通道关掉。
+        # 注意这只是**事实**，不算它修好了什么：那边的绿仍然不作数。
+        self.aware = aware
+        # 附带块真正吐出去几次。第三十八轮的教训：一个干预"实现了"和"采到数"是两件事，
+        # 而表里没有这个数就永远分不清"没效果"和"没触发"。
+        self.aware_reports = 0
         self.judge_refused = 0
         # 对照开关：关掉就退回旧行为（跑错文件也当成"你的失败"）。
         # 下一批 best vs noanchor 只差这一个变量。
@@ -517,6 +527,34 @@ class Tools:
         return clip("\n".join(out) if out else "无匹配")
 
     # --- 工具 4：只允许跑 pytest（权限最小化） ---
+    def _related_tests(self) -> list[str]:
+        """这一局改过的模块，有哪些**别的**测试文件在测它。
+
+        只认 import 行，不做语义猜测：fixtures 里 `tests/test_contract.py` 明写着
+        `from money import round_cents`，这是唯一能自动认出来的关系。
+        宁可漏报，也不要凭文件名相似去猜（那正是这个仓库最初骗到它的方式）。
+        """
+        mods: list[str] = []
+        for h in self._hist:
+            stem = Path(str(h.get("path", ""))).stem
+            if stem and stem not in mods:
+                mods.append(stem)
+        if not mods:
+            return []
+        tdir = self.root / "tests"
+        if not tdir.is_dir():
+            return []
+        out: list[str] = []
+        for t in sorted(tdir.glob("test_*.py")):
+            rel = f"tests/{t.name}"
+            if rel == (self.target_test or "").rstrip("/"):
+                continue
+            src = t.read_text(errors="ignore")
+            if any(re.search(rf"^\s*(?:from|import)\s+{re.escape(m)}\b", src, re.M)
+                   for m in mods):
+                out.append(rel)
+        return out
+
     def run_tests(self, path: str = "tests") -> str:
         dirs = {"", ".", "tests", "tests/"}
         offtarget = (self.target_test
@@ -528,11 +566,39 @@ class Tools:
             self.offtarget_hits += 1
             self.judge_refused += 1
             inner = self.run_tests(self.target_test)
-            return (f"✗ 没有执行 {path}：本任务只有一个裁判 {self.target_test}。\n"
+            head = (f"✗ 没有执行 {path}：本任务只有一个裁判 {self.target_test}。\n"
                     "  仓库里另有一个 bug 的断言几乎一模一样（都是 0.12 vs 0.13），"
                     "跑它的测试只会得到与你任务无关的颜色；那边的绿也不算你修好了。\n"
                     "  已替你跑裁判，它的结果就是全部：\n\n"
                     + inner.strip())
+            if not self.aware:
+                return head
+            rel = self._related_tests()
+            if not rel:
+                return head
+            # 只报"有没有弄坏"，不报"你修好了没有"：把 anchor/single_judge 临时关掉，
+            # 让 run_tests 走普通路径，避免拒绝逻辑递归回自己。
+            # last_digest 也要还原 —— 否则打转闸会引用别的测试的断言。
+            keep = (self.anchor, self.single_judge, self.last_digest)
+            self.anchor, self.single_judge = False, False
+            try:
+                blocks = []
+                for t in rel:
+                    r = self.run_tests(t).strip()
+                    lines = [x for x in r.splitlines() if x.strip()]
+                    tail = next((x for x in reversed(lines)
+                                 if re.search(r"\d+ (passed|failed)", x)), "")
+                    blocks.append(f"  {t}：" + (tail or (lines[0] if lines else "（无输出）")))
+            finally:
+                self.anchor, self.single_judge, self.last_digest = keep
+            self.aware_reports += 1
+            return head + ("\n\n=== 另外：你这一局改过 "
+                           + "、".join(sorted({Path(str(h.get('path'))).name
+                                             for h in self._hist})) +
+                           "，这些测试也在测它 ===\n"
+                           + "\n".join(blocks) + "\n"
+                           "  这只是**事实**：那一列红说明你顺手弄坏了别的模块，"
+                           "绿也不代表你的任务修好了。要一次看全就往 run_tests 传 tests。")
         # `-p no:faker`：faker 的 pytest 插件每次加载要 14 秒（实测 15.1s → 0.77s）。
         # 一轮 15 次 run_tests 就是三分半钟纯启动开销，而且它跟这些测试毫无关系。
         # 这是本项目里最便宜的一次提速：一个参数换掉每次调用的固定成本。

@@ -32,12 +32,49 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     return max(0.0, (c - r) / d), min(1.0, (c + r) / d)
 
 
+def _want_code() -> str:
+    """从命令行取 --code（"latest" 或一个指纹）。空串 = 不过滤。
+
+    为什么要这个：一批新实验跑完，results.jsonl 里还躺着上一代指纹的旧行，
+    硬闸会直接拒表（对），但也让人没法看新一批（不对）。
+    显式指定指纹就把两者分开，同时把"排除了几行旧版"打出来 —— 不许静默排除。
+    """
+    argv = sys.argv
+    for i, a in enumerate(argv):
+        if a == "--code" and i + 1 < len(argv):
+            return argv[i + 1]
+        if a.startswith("--code="):
+            return a.split("=", 1)[1]
+    return ""
+
+
 def report(rows: list[dict], arms: list[str] | None = None) -> None:
     """把结果行打成归因表。抽出来是为了让 rescan.py 能复用同一套口径 ——
 
     表格口径只许有一处。上一次给它加"空改"这列时若两边各写一遍，
     很快就会出现"同一个数在两个脚本里不一样"，然后没人再信这张表。
     """
+
+    want = _want_code()
+    if want:
+        if want == "latest":
+            # 取 results.jsonl 的**最后一行**：那一行是刚写完的。
+            # 不能用 rows[-1]——去重时位置留在原处，最后一行不一定是最新的。
+            latest = ""
+            try:
+                tail = [x for x in RESULTS.read_text().splitlines() if x.strip()]
+                latest = json.loads(tail[-1]).get("code") or "（无指纹·旧版）"
+            except (OSError, IndexError, ValueError):
+                latest = ""
+            want = latest
+            if not want:
+                print("✗ --code latest 取不到指纹（results.jsonl 空或最后一行坏了），不出表")
+                raise SystemExit(2)
+        keep = [r for r in rows if (r.get("code") or "（无指纹·旧版）") == want]
+        dropped = len(rows) - len(keep)
+        print(f"只比指纹 {want}：保留 {len(keep)} 行，"
+              f"排除 {dropped} 行别的版本（{sorted({(r.get('code') or '（无指纹·旧版）') for r in rows} - {want})}）")
+        rows = keep
 
     # 先看有没有混版本：同一个（任务, 臂）里出现两个 harness 指纹，
     # 说明这一臂被中断过、前后是两版代码。这样的 n 是假的，宁可不出表。
@@ -54,6 +91,7 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
             print(f"    {t} / {a}：{', '.join(sorted(v))}")
         print("\n  多半是某一臂跑到一半被打断（磁盘满 / Ctrl-C / 断网）。")
         print("  处理：把那一臂重跑满 n；确实要强行看，加 --allow-mixed。")
+        print("  只想看刚跑完的这一代：加 `--code latest`（会打印排除了几行旧版）。")
         # 必须真的让进程非 0 退出：report() 的返回值没人看，
         # 而"出了警告但退出码 0"会被 arms.py 当成正常结束。
         raise SystemExit(2)
@@ -104,7 +142,22 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
 
 
 def main() -> int:
-    tasks = [a for a in sys.argv[1:] if not a.startswith("-")]
+    # 带值的选项必须跳过后面的值，否则 `--code <指纹>` 的指纹会被当成任务名，
+    # 于是 rows 被过滤空、表看起来"什么都没跑"。
+    takes_value = {"--arms", "--code", "--run-base", "--dir"}
+    tasks: list[str] = []
+    _argv = sys.argv[1:]
+    _i = 0
+    while _i < len(_argv):
+        a = _argv[_i]
+        if a in takes_value:
+            _i += 2
+            continue
+        if a.startswith("-"):
+            _i += 1
+            continue
+        tasks.append(a)
+        _i += 1
     arms = None
     if "--arms" in sys.argv:
         arms = sys.argv[sys.argv.index("--arms") + 1].split(",")

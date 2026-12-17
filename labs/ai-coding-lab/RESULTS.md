@@ -2204,3 +2204,24 @@ time .venv/bin/python -m pytest -q --no-header -p no:faker -p no:cacheprovider t
 | `judge_refused` ≥1、`撤销`/`改签名` = 0，但 0/10 | 裁判锁住了，它仍在错的地方 → 定题"红了之后怎么选下一处"（行级定位，这次在现配置下取数） |
 | `judge_refused` = 0 | 开关没生效（仪器问题，先修再谈结论） |
 | `撤销`/`改签名` 与 `best` 相当 | 干预无效 → 作废，主题记一笔 |
+
+### 三十七轮补：开新一批前发现的两处"会白跑"
+
+给用户下 `--arms judge,best --runs 5` 之前先自己走一遍，撞到两件事：
+
+1. **`--runs 5` 会被自己的旧轮次闸拦下**（best 已经有 run 0..9）——闸是对的，
+   但我给的命令跑不了。
+2. 更糟的是如果绕过去：`traces/<task>__<arm>__r<n>.json` 是**同名覆盖**，
+   新一批会盖掉上一批的一手证据；而 `traces/t6_report__best__r0.json`
+   正是三十三～三十六轮全部读数的来源。
+
+所以加了两个东西，都钉进 selftest 第 21 项：
+
+- **`--run-base N`**（`evalrun` + `arms`）：轮次编号从 N 起。旧轮次闸的窗口也跟着
+  改成 `[base, base+runs)` —— base 之前的行不再算"覆盖不掉"。
+- **`compare_arms --code latest|<指纹>`**：只比指定指纹，且**必须打印排除了几行别的版本**
+  （不许静默排除）。不给 `--code` 时仍然拒表，守卫不削弱。
+  `arms` 收尾时自动带上本批指纹（取 `results.jsonl` 最后一行）。
+
+`--code latest` 取的是**文件最后一行**，不是 `rows[-1]`：去重时位置留在原处，
+最后一行不一定是最新的 —— 这个坑写完就踩了，selftest 用旧行+新行混排钉住了。

@@ -418,6 +418,72 @@ def _offtarget_counted_from_calls() -> None:
     assert evalrun._trace_stats(tr2, "tests/test_report.py")["offtarget"] == 0
 
 
+def _new_batch_can_dodge_history() -> None:
+    """开新一批必须能避开旧轮次和旧指纹。
+
+    两次踩过：`--runs 5` 撞上 best 的 r0..r9（旧轮次闸 exit 2，白等）；
+    真跑下去的话 `traces/<task>__<arm>__r<n>.json` 会被**同名覆盖**，
+    而那是上一批唯一的一手证据。`--run-base` 就是为这个存在的。
+    """
+    import contextlib
+    import io
+    import json
+
+    import arms
+    import compare_arms
+
+    tmp = Path(tempfile.mkdtemp())
+    rj = tmp / "results.jsonl"
+    old = [{"task": "t6_report", "arm": "best", "run": i, "passed": False,
+            "code": "OLDFP", "turns": 15} for i in range(10)]
+    rj.write_text("\n".join(json.dumps(r) for r in old) + "\n")
+
+    # 从 0 开始跑 5 局：5..9 那几行覆盖不掉 → 必须报出来
+    assert arms.stale_runs(["t6_report"], "best", 5, path=rj, base=0) == [("OLDFP", 9)]
+    # 从 10 开始：0..9 全在窗口之外，谁都不覆盖谁 → 干净
+    assert arms.stale_runs(["t6_report"], "best", 5, path=rj, base=10) == []
+
+    # 两个脚本都得有 --run-base，不然"能避开"只是说法
+    for script in ("lab/evalrun.py", "lab/arms.py"):
+        h = __import__("subprocess").run(
+            [__import__("sys").executable, script, "--help"],
+            capture_output=True, text=True)
+        assert h.returncode == 0, (script, h.stderr)
+        assert "--run-base" in h.stdout, f"{script} 少了 --run-base"
+
+    # --code latest：只比最新指纹，且必须明说排除了几行
+    new = [{"task": "t6_report", "arm": "best", "run": 10, "passed": False,
+            "code": "NEWFP", "turns": 12, "touch": {}, "gate_block": 0,
+            "gate_detail": {}, "offpath_hit": 0, "offtarget": 0, "power": "AC"}]
+    rj.write_text("\n".join(json.dumps(r) for r in old + new) + "\n")
+    real_results, real_argv = compare_arms.RESULTS, __import__("sys").argv
+    compare_arms.RESULTS = rj
+    __import__("sys").argv = ["compare_arms.py", "t6_report", "--code", "latest"]
+    buf = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(buf):
+            compare_arms.report(json.loads("[" + ",".join(
+                json.dumps(r) for r in old + new) + "]"))
+    finally:
+        compare_arms.RESULTS = real_results
+        __import__("sys").argv = real_argv
+    out = buf.getvalue()
+    assert "只比指纹 NEWFP" in out, out
+    assert "排除 10 行" in out, out
+
+    # 不给 --code 时仍必须拒表（守卫不能被削弱成"默认只比最新"）
+    __import__("sys").argv = ["compare_arms.py", "t6_report"]
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            compare_arms.report(old + new)
+    except SystemExit as e:
+        assert e.code == 2, e.code
+    else:
+        raise AssertionError("混版本没有拒表")
+    finally:
+        __import__("sys").argv = real_argv
+
+
 def _single_judge_refuses() -> None:
     """裁判唯一化：非目标测试必须被拒绝，且**真的没有去跑它**。
 
@@ -604,6 +670,7 @@ def main() -> int:
         ("读数器真的支持 --run（下过的命令必须存在）", _inspect_edits_has_run),
         ("红灯之后的动作真数得出来（不是恒 0 的列）", _probe_red_sees_rename),
         ("裁判唯一化：非目标测试被拒绝且真的没跑", _single_judge_refuses),
+        ("新一批能避开旧轮次与旧指纹（--run-base / --code）", _new_batch_can_dodge_history),
         ("跑错测试从调用参数数（不从返回文本）", _offtarget_counted_from_calls),
     ):
         check(name, fn)

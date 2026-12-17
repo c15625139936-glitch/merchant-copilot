@@ -190,6 +190,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser()
     _add(ap, "--task", action="append", help="只跑指定任务 id，可重复")
     _add(ap, "--runs", type=int, default=1, help="每个任务重复次数（用来算 pass@k）")
+    _add(ap, "--run-base", type=int, default=0,
+                    help="轮次编号从几开始。开新一批时用它避开旧沙箱与旧归档"
+                         "（traces/<task>__<arm>__r<n>.json 会被同名覆盖）")
     _add(ap, "--model", default=os.getenv("LLM_MODEL", "qwen2.5-coder:7b-instruct"))
     _add(ap, "--base-url", default=os.getenv("LLM_BASE_URL",
                                                     "http://127.0.0.1:11434/v1"))
@@ -281,7 +284,9 @@ def main() -> None:
     excep_streak = 0          # 连续"模型调用异常"次数
     for task in tasks:
         others = [t for t in green_before if t != task["test"]]
-        for i in range(args.runs):
+        base = int(getattr(args, "run_base", 0) or 0)
+        for _i in range(args.runs):
+            i = base + _i                      # 对外可见的轮次编号
             work = HERE.parent / "sandbox" / f"{task['id']}_r{i}"
             shutil.rmtree(work, ignore_errors=True)
             shutil.copytree(FIXTURE, work, ignore=COPY_IGNORE)

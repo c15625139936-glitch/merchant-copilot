@@ -121,7 +121,7 @@ def power_state() -> str:
     return "?"
 
 
-def stale_runs(tasks, arm, runs, path=None):
+def stale_runs(tasks, arm, runs, path=None, base=0):
     """这一臂历史上有 run >= runs 的行吗？
 
     归因表按（任务, 臂, 轮次）只留最后一条，所以本次跑 run 0..N-1 会把它们全部覆盖。
@@ -143,7 +143,7 @@ def stale_runs(tasks, arm, runs, path=None):
         if r.get("task") not in tasks or (r.get("arm") or "") != arm:
             continue
         idx = r.get("run")
-        if isinstance(idx, int) and idx >= runs:
+        if isinstance(idx, int) and idx >= base + runs:
             worst[r.get("code") or "（无指纹）"] = max(worst.get(r.get("code") or "（无指纹）", -1), idx)
     return sorted(worst.items(), key=lambda kv: -kv[1])
 
@@ -152,6 +152,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--task", action="append", required=True)
     ap.add_argument("--runs", type=int, default=10)
+    ap.add_argument("--run-base", type=int, default=0,
+                    help="轮次编号从几开始（新一批避开旧归档用）。"
+                         "traces/<task>__<arm>__r<n>.json 同名会被覆盖，这是唯一防它的东西。")
     ap.add_argument("--dry", action="store_true", help="只打印每臂的命令，不执行")
     ap.add_argument("--arms", default="best",
                     help=f"逗号分隔，可选：{', '.join(PRESETS)}")
@@ -179,7 +182,8 @@ def main() -> int:
             cmd = [sys.executable, str(HERE / "evalrun.py")]
             for t in args.task:
                 cmd += ["--task", t]
-            cmd += ["--runs", str(args.runs), "--arm", n] + flags
+            cmd += ["--runs", str(args.runs), "--arm", n,
+                "--run-base", str(getattr(args, "run_base", 0))] + flags
             print("  " + " ".join(cmd))
         return 0
 
@@ -203,13 +207,16 @@ def main() -> int:
     # 开跑前查"跑完也读不出来的行"：老指纹的 run>=runs 永远不会被覆盖
     stale = []
     for n in names:
-        for code, mx in stale_runs(args.task, n, args.runs):
+        for code, mx in stale_runs(args.task, n, args.runs,
+                                   base=getattr(args, "run_base", 0)):
             stale.append((n, code, mx))
     if stale:
         print("✗ 这几臂的 results.jsonl 里有超出本次轮次范围的旧行，跑完归因表会拒表：")
         for n, code, mx in stale:
-            print(f"    臂 {n}：{code} 到 run={mx}，本次只有 0..{args.runs - 1}")
-        print(f'\n  办法一：把轮数抬到 {max(m for _, _, m in stale) + 1}（--runs N），让本次结果盖住它们。')
+            b = getattr(args, "run_base", 0)
+            print(f"    臂 {n}：{code} 到 run={mx}，本次只有 {b}..{b + args.runs - 1}")
+        print(f"  办法一：把轮数抬到 {max(m for _, _, m in stale) - getattr(args, 'run_base', 0) + 1}"
+              f"（--runs N）；或换一个 --run-base 开新一批。")
         print("  办法二：把 results.jsonl 里这些行挪走备份（别直接删，那是历史读数）。")
         print("  整批 0 秒损失，什么都没跑。")
         return 2
@@ -234,8 +241,16 @@ def main() -> int:
     print("\n\n" + "#" * 60)
     print("归因表（相邻两行只差一个变量）")
     print("#" * 60)
+    # 本批指纹：results.jsonl 里最后一行就是刚写下的那行
+    try:
+        import json as _json
+        last = [x for x in (HERE.parent / "results.jsonl").read_text().splitlines() if x.strip()][-1]
+        fp_now = _json.loads(last).get("code") or ""
+    except (OSError, IndexError, ValueError):
+        fp_now = ""
+    cmd_fp = ["--code", fp_now] if fp_now else []
     cmp_cmd = ([sys.executable, str(HERE / "compare_arms.py")] + list(args.task)
-               + ["--arms", ",".join(names)])
+               + ["--arms", ",".join(names)] + cmd_fp)
     subprocess.run(cmp_cmd, cwd=HERE.parent)
     return 0
 

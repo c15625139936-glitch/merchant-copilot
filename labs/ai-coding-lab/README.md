@@ -3,6 +3,10 @@
 一个 **完全免费、本地运行** 的最小 AI coding 实验台：400 行 agent + 自己的 eval harness。
 不调用任何云端 API，全部跑在你自己机器的本地模型上（Ollama / MLX）。
 
+> **状态：2026-12-18 收尾（tag `lab-v5`）。**
+> **结论看 [`CONCLUSION.md`](CONCLUSION.md)（一页纸：证明了什么、不能声称什么、边界地图、可复用资产）。**
+> 本文是使用说明；`RESULTS.md` 是逐轮日志与原始读数。
+
 ## 目录
 
 ```
@@ -26,7 +30,8 @@ ai-coding-lab/
 │   ├── probe_context.py    # P2 读数器：上下文预算在哪一轮被撑破（字符 vs token）
 │   ├── probe_red.py        # P2 读数器：红灯后的动作 + 逐轮时间线 + 精确"改回" + 碰没碰到某段代码
 │   ├── Modelfile.example   # 自建模型模板（关键是 num_ctx）
-│   └── tasks.json          # 4 个工程基准 + 3 个能力探针，每个只对应一个 bug
+│   ├── tasks.json          # 8 个任务（工程基准 + 能力探针 + 反事实探针），每个只对应一个 bug
+│   └── ../CONCLUSION.md    # 项目结论（一页纸）
 ├── fixtures/repo/          # 靶场仓库（5 个 bug + 1 个基线绿文件）
 ├── sandbox/                # 运行时生成：每个任务的隔离副本 + trace.json
 └── results.jsonl           # 运行时生成：每次评测一行

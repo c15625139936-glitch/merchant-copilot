@@ -124,6 +124,20 @@ def report(rows: list[dict], arms: list[str] | None = None) -> None:
         print("\n  多半是臂跑到一半换了终端 / 没重新 export LLM_NUM_CTX。")
         print("  处理：把那一臂在同一 num_ctx 下重跑满 n（旧行搬到别处，别删）。")
         raise SystemExit(2)
+    # 被睡眠/限速污染的行：单轮 >60 秒。时间类判据全部作废，通过率仍可读。
+    sus = [r for r in rows if r.get("suspect")]
+    if sus:
+        by_arm = defaultdict(int)
+        for r in sus:
+            by_arm[r.get("arm") or "（早期批次）"] += 1
+        print(f"⚠ {len(sus)} 行单轮耗时 >60 秒（"
+              + "、".join(f"{a} {n}" for a, n in by_arm.items())
+              + "）：**耗时类判据作废**（电池限速 / 合盖睡眠会伪造 secs），通过率仍可读")
+    pw = defaultdict(set)
+    for r in rows:
+        pw[r.get("arm") or "（早期批次）"].add(r.get("power") or "?")
+    print("电源：" + "  ".join(f"{a}={sorted(v)}" for a, v in pw.items()))
+
     label = {a: next(iter(v)) for a, v in ctx.items()}
     print("上下文 num_ctx：" + "  ".join(f"{a}={label[a]}" for a in label))
     if len({str(x) for x in label.values()}) > 1:

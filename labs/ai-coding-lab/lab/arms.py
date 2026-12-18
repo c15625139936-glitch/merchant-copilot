@@ -179,6 +179,8 @@ def main() -> int:
                     help="轮次编号从几开始（新一批避开旧归档用）。"
                          "traces/<task>__<arm>__r<n>.json 同名会被覆盖，这是唯一防它的东西。")
     ap.add_argument("--dry", action="store_true", help="只打印每臂的命令，不执行")
+    ap.add_argument("--force-battery", action="store_true",
+                    help="电池下也跑（默认拒绝：限速 + 睡眠会把耗时伪造成几小时）")
     ap.add_argument("--arms", default="best",
                     help=f"逗号分隔，可选：{', '.join(PRESETS)}")
     args = ap.parse_args()
@@ -197,6 +199,16 @@ def main() -> int:
     print(f"  共 {len(names) * len(args.task) * args.runs} 次运行，"
           f"粗估 {est:.0f} 分钟（按 105 秒/次，电池下 ×3）")
     print("=" * 60 + "\n")
+
+    battery = (not getattr(args, "force_battery", False)
+               and power_state() == "BATTERY")
+    if battery:
+        print("✗ 电池供电，整批不跑（0 秒损失，一次模型都没调）。\n"
+              "  第四十五轮的教训：电池 + 合盖睡眠，best 有一局 26983 秒（7.5 小时），\n"
+              "  单轮 1124 秒 —— 耗时列全废，而这一批 20 局估时 105 分钟。\n"
+              "  办法：插电；或用 `caffeinate -dimsu` 包住本命令防睡眠；\n"
+              "  确认只要通过率、不要耗时，再加 --force-battery。")
+        return 2
 
     if args.dry:
         print("--dry：只打印命令，不跑。")
@@ -241,10 +253,11 @@ def main() -> int:
         print("  整批 0 秒损失，什么都没跑。")
         return 2
 
+    extra = ["--force-battery"] if getattr(args, "force_battery", False) else []
     for i, n in enumerate(names, 1):
         flags, _ = PRESETS[n]
         cmd = eval_cmd(args.task, args.runs, n, flags,
-                       getattr(args, "run_base", 0))
+                       getattr(args, "run_base", 0)) + extra
         print(f"\n>>> [{i}/{len(names)}] 臂 {n}")
         r = subprocess.run(cmd, cwd=HERE.parent)
         if r.returncode == 3:

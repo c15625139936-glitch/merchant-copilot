@@ -1011,6 +1011,71 @@ def _circuit_break_ignores_gates() -> None:
     assert t.refusals == 1, "闸拦了但 refusals 没涨 —— 熔断会继续把它当打转"
 
 
+def _battery_blocks_a_batch() -> None:
+    """电池供电必须让整批**跑不起来**，不能只是一行警告。
+
+    第四十五轮：`best` 有一局 26983 秒（7.5 小时）、单轮 1124 秒 —— 合盖睡眠把
+    耗时伪造成了几小时，而那一批 20 局的估时是 105 分钟。警告打印过，没人拦。
+    同一件事还会把 `secs_per_turn` 这类判据整列废掉，所以：
+    1) `arms` 在 BATTERY 下 return 2，且**一次 subprocess 都不许调**；
+    2) `evalrun` 也要拒（有人直接调它），`--force-battery` 才放行；
+    3) 已经跑出来的污染行必须被标 `suspect`（单轮 >60 秒），出表时单独提示。
+    """
+    import contextlib
+    import io
+
+    import arms
+    import evalrun
+
+    real_power, real_argv, real_run = arms.power_state, __import__("sys").argv, arms.subprocess.run
+    calls = []
+
+    def spy(*a, **k):
+        calls.append(a)
+        raise AssertionError("电池下不许真的开跑")
+
+    arms.power_state = lambda: "BATTERY"
+    arms.subprocess.run = spy
+    __import__("sys").argv = ["arms.py", "--task", "t6_report", "--runs", "10",
+                              "--arms", "best"]
+    buf = io.StringIO()
+    rc = 0
+    try:
+        with contextlib.redirect_stdout(buf):
+            rc = arms.main()
+    finally:
+        arms.power_state, arms.subprocess.run = real_power, real_run
+        __import__("sys").argv = real_argv
+    assert rc == 2, rc
+    assert not calls, calls
+    assert "电池" in buf.getvalue(), "拒绝的时候必须说清为什么"
+
+    # evalrun 侧：电池下没有 --force-battery 就必须拒
+    ap = evalrun.build_parser()
+    assert "--force-battery" in ap.format_help()
+
+    # 污染行的判定：单轮 >60 秒
+    import compare_arms
+    rows = [{"task": "t6_report", "arm": "best", "run": 403, "passed": False,
+             "turns": 24, "num_ctx": 16384, "power": "BATTERY",
+             "secs_per_turn": 1124.0, "suspect": True}]
+    tmp = Path(tempfile.mkdtemp())
+    (tmp / "results.jsonl").write_text("")
+    real_results = compare_arms.RESULTS
+    compare_arms.RESULTS = tmp / "results.jsonl"
+    __import__("sys").argv = ["compare_arms.py", "t6_report"]
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            compare_arms.report(rows)
+    finally:
+        compare_arms.RESULTS = real_results
+        __import__("sys").argv = real_argv
+    txt = out.getvalue()
+    assert "耗时类判据作废" in txt, txt
+    assert "电源" in txt and "BATTERY" in txt, txt
+
+
 def main() -> int:
     print(f"Python {sys.version.split()[0]}  {HERE}")
     for name, fn in (
@@ -1042,6 +1107,7 @@ def main() -> int:
         ("path_gate 只放行执行路径上的文件、空路径不拦", _path_gate_binds_execution_path),
         ("num_ctx 混档必须现形（臂内拒表 / 臂间警告）", _ctx_mismatch_is_visible),
         ("熔断分得清打转与被闸拒绝（读新文件也算进展）", _circuit_break_ignores_gates),
+        ("电池供电让整批跑不起来（且污染行被标出来）", _battery_blocks_a_batch),
     ):
         check(name, fn)
     print()

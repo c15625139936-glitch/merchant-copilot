@@ -213,6 +213,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="只许改最近一次失败的执行路径里出现过的文件（不在路径上的改动不落地）")
     _add(ap, "--aware", action="store_true",
                     help="裁判拒绝时附带\"你改过的文件还有哪些测试在测它\"（只报有没有弄坏）")
+    _add(ap, "--force-battery", action="store_true",
+                    help="电池供电下也跑（默认拒绝：GPU 限速 3-4 倍，睡眠还会伪造耗时）")
     _add(ap, "--force-overwrite", action="store_true",
                     help="允许覆盖已存在的 traces/<task>__<arm>__r<n>.json"
                          "（默认拦下：轨迹不可恢复，覆盖前必须先说出口）")
@@ -311,8 +313,16 @@ def main() -> None:
               f"   在 {fix_root} 下执行。")
         return
     if power == "BATTERY":
-        print("⚠ 现在在用电池供电：GPU 被限速，每轮会慢 3-4 倍，耗时数字不可比。"
-              "做对比实验前请插上电源。")
+        # 第四十五轮：电池 + 合盖睡眠，best 有一局跑了 26983 秒（7.5 小时），
+        # 单轮 1124 秒。耗时列被彻底伪造，而那一整批 20 局换了 105 分钟的估时。
+        # 只在屏幕上警告是没有用的 —— 要让它跑不起来。
+        if not getattr(args, "force_battery", False):
+            print("✗ 电池供电，本批不跑。\n"
+                  "  GPU 被限速 3-4 倍；合盖/睡眠还会把单局耗时伪造成几小时，"
+                  "耗时类判据（secs/轮、secs）全部作废。\n"
+                  "  插上电源，或用 `caffeinate -dimsu` 包住命令避免睡眠；\n"
+                  "  确认这批只要通过率、不要耗时，再加 --force-battery。")
+            return 2
     print()
 
     FP = code_fp()             # 整批共用一个指纹，写进每一行
@@ -410,6 +420,9 @@ def main() -> None:
                 "secs": round(time.time() - t0, 1),
                 "turn_secs": dts,
                 "secs_per_turn": round(sum(dts) / len(dts), 1) if dts else None,
+                # 单轮中位 >60 秒基本只有一个解释：机器在限速或睡过去了。
+                # 这不是"模型变慢"，是"这一行的时间数字不能用"——标出来，别默默用。
+                "suspect": bool(dts and (sum(dts) / len(dts)) > 60),
                 "detail": "" if passed else detail,
             }
             (work / "trace.json").write_text(

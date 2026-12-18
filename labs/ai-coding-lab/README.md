@@ -19,7 +19,7 @@ ai-coding-lab/
 │   ├── arms.py             # 一条命令跑完一组对照（每臂只差一个变量），跑完直接出归因表
 │   ├── compare_arms.py     # 按臂对比：通过率 + 轮数 + 到过哪些文件 + 干预触发次数
 │   ├── inspect_edits.py    # 纯读归档：看它在某个文件上提交的 old/new 到底写了什么
-│   ├── selftest.py         # 推送前自检（28 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
+│   ├── selftest.py         # 推送前自检（29 项，不联网不跑模型）：含"所有 help 无裸 %"静态扫描
 │   ├── dryrun.py           # 离线演练六幕：假模型跑完整链路 + 覆盖闸 + 整批两臂×2 局，不花一分钟
 │   ├── rescan.py           # 只读归档重算归因表：读数可疑时不重跑，对着 trace 复核
 │   ├── probe_loops.py      # P2 读数器：从归档里量打转（振荡/套娃/改在不会被执行的文件上）
@@ -38,7 +38,7 @@ ai-coding-lab/
 一整批 35 分钟一秒没跑（见 RESULTS 第十七轮附记）。
 
 ```bash
-python lab/selftest.py                      # ① 零件级：28 项，不联网不跑模型
+python lab/selftest.py                      # ① 零件级：29 项，不联网不跑模型
 python lab/dryrun.py                        # ② 链路级：假模型跑完整六幕，约一分半
 python lab/arms.py --task t6_report --runs 10 --arms nonoop,best --dry   # ③ 只打印命令
 python lab/arms.py --task t6_report --runs 10 --arms nonoop,best         # ④ 真跑（自带预检）

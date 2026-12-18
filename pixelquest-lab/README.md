@@ -174,6 +174,7 @@ mysql -h 127.0.0.1 -P 3306 -u root -e "DROP DATABASE pq_restore_check;"
 | Lab1 实例与连接 | ✅ 完成 2026-12-18 | [`docs/L1-本地实验记录.md`](docs/L1-本地实验记录.md) |
 | Lab2 只读实例与缓存 | ✅ 完成 2026-12-19 | [`docs/L2-本地实验记录.md`](docs/L2-本地实验记录.md) |
 | Lab3 迁移演练 | ✅ 完成 2026-12-19 | [`docs/L3-本地实验记录.md`](docs/L3-本地实验记录.md) |
+| Lab4 慢查询与索引 | ✅ 完成 2026-12-19 | [`docs/L4-本地实验记录.md`](docs/L4-本地实验记录.md) |
 
 ## 后面的实验
 

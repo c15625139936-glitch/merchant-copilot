@@ -183,16 +183,92 @@ mysql -h 127.0.0.1 -P 3306 -u root -e "DROP DATABASE pq_restore_check;"
 
 > 八个实验全部完成。**从哪开始读**：先看 [`docs/L0-八实验总结与考纲覆盖.md`](docs/L0-八实验总结与考纲覆盖.md) 的覆盖率表和 22 条速查卡，再按需回看各 Lab 细节。
 
-## 后面的实验
+---
 
-| 实验 | 入口 |
+## 收尾 · 项目完成状态
+
+**八个实验全部完成，2026-12-19 收口。** 产出 8 篇实验记录 + 1 篇总览 + 1 份等保映射，共 9 篇文档。
+
+| 维度 | 结果 |
 | --- | --- |
-| Lab2 Redis + 只读实例 | `lab-code/lab2/*`，`DB_PORT_RW_SPLIT=3307` |
-| Lab3 迁移演练 | 需先建 3310/3311 两个实例，见 `docs/09` 第二节 |
-| Lab4 慢查询调优 | 慢日志 + `EXPLAIN ANALYZE` + 加索引对比 |
-| Lab5 主备切换 | 3310↔3311，测 RTO |
-| Lab6 安全合规 | 三账号 + `REQUIRE SSL` + TDE + `general_log` + 脱敏视图（见 `docs/L6`） |
-| Lab7 分片模拟 | 三 schema（`pq_shard0/1/2`）+ 路由与聚合陷阱（见 `docs/L7`） |
-| Lab8 PostgreSQL | `brew install postgresql@16` |
+| 完成度 | 官方 Lab1–Lab8 全部做完，**0 元**（官方预算 22–30 元） |
+| 文档量 | 9 篇，每篇含「原理 + 判读 + 失败模式 + 可复用清单 + 面试结论」 |
+| 实测证据 | 每条结论都能回溯到原始输出，见各篇「附录：实测数据速查」 |
+| 已知边界 | 3 项架构能力本地无法复现 + 3 章产品侧只有文档（见下） |
 
-每完成一个实验，把输出贴回来，先判读再进下一个。
+### 环境拓扑（收尾时的实际状态）
+
+| 端口 | 角色 | 归属实验 |
+| --- | --- | --- |
+| 3306 | 主实例，`datadir=/opt/homebrew/var/mysql` | Lab1 |
+| 3307 | 只读实例，`super_read_only=ON`，复制源 3306 | Lab2 |
+| 3308 | 回档实例（未启用） | Lab1 预留 |
+| **3310** | **当前主库**，`log-bin=legacy-bin`，ROW 格式 | Lab3 迁入 |
+| **3311** | **当前只读从库**，`log-bin=cloud-bin` | Lab5 |
+| 6379 | Redis，无密码 | Lab2 |
+| **5433** | **PostgreSQL 16**，`neopixel` 库，`archive_mode=on` | Lab8 |
+
+Lab7 的分片库（`pq_shard0/1/2`）和 XA 库（两端各一份）已在收尾时删除；`pixelquest.players` 全程未被分片改动（10000 行不变）。
+
+### 物证清单（在本地，不入库）
+
+这些是「真的做过」的证据，体积大或含敏感值所以不进版本库：
+
+| 路径 | 内容 |
+| --- | --- |
+| `~/pixelquest-lab/submissions/lab6/` | 13 个证据文件（`grant`/`ssl-status`/`encryption-proof`/`column-priv-leak`/`replica-tde-break` 等） |
+| `/opt/homebrew/var/pg-archive/` | 7 个 WAL 段 + `.backup` 标记（PITR 的物证） |
+| `/tmp/neopixel.dump`（20K） | `pg_dump -Fc` 自定义格式备份样例 |
+| `/tmp/rescue_9001.sql` | PITR 后单行回填的原始记录（含原始微秒时间戳） |
+| `~/pixelquest-lab/sql/pixelquest_2026-12-18.sql`（11MB） | 全量快照备份 |
+| `/tmp/{pq_sync,migrate_full,migrate_incr,primary_snap,fix_snap,rescue}.sql` | Lab3/Lab5 的迁移与抢救脚本 |
+
+### 已知边界（诚实标注，不要当已掌握）
+
+**本地做不了的架构能力：**
+
+| 缺失 | 原因 | 影响哪一章 |
+| --- | --- | --- |
+| TDSQL-C 的 CCU 弹性伸缩 | 需要云上 Serverless 集群 | 分布式 TDSQL |
+| TDSQL-C 的共享存储 | 需要专有存储层 | 分布式 TDSQL |
+| 三节点强同步 / 跨地域容灾 | 需要多机房 | 高可用与容灾 |
+
+**只有文档、没有手感的章节**（折算分掉在这里）：
+
+| 章节 | 权重 | 缺口 |
+| --- | ---: | --- |
+| NoSQL 与缓存 | 12% | MongoDB / TcaplusDB / CTSDB 完全没碰；云 Redis 的集群版架构 |
+| 性能调优 DBbrain | 10% | DBbrain 产品界面完全没碰（我们手工做了它做的事） |
+| 产品全景图 | 5% | 产品矩阵需要背 |
+
+**详细的缺口清单、补齐优先级和成本估算在 [`docs/L0`](docs/L0-八实验总结与考纲覆盖.md) 的第二节和第三节。**
+
+### 怎么复核这个仓库不是编的
+
+三条命令，5 分钟：
+
+```bash
+# 1) 数据是真的：四表行数
+mysql -h 127.0.0.1 -P 3310 -u root -e "SELECT 'players' t, COUNT(*) n FROM pixelquest.players UNION ALL SELECT 'match_history', COUNT(*) FROM pixelquest.match_history;"
+# 期望 10000 / 200004
+
+# 2) 结论是真的：vip_tier 总和 4282（Lab7 聚合陷阱的基准）
+mysql -h 127.0.0.1 -P 3310 -u root -e "SELECT SUM(vip_tier) s, COUNT(*) n, ROUND(SUM(vip_tier)/COUNT(*),4) avg FROM pixelquest.players;"
+# 期望 4282 / 10000 / 0.4282
+
+# 3) 配置是真的：安全检查是否已收尾
+mysql -h 127.0.0.1 -P 3310 -u root -e "SHOW VARIABLES WHERE Variable_name IN ('general_log','log_raw','require_secure_transport','super_read_only');"
+# 期望全为 OFF（Lab6 的加固在演示后已还原，未还原就是安全隐患）
+```
+
+**如果这三条对得上，后面的所有数字都可以顺着各篇的「附录速查」继续验。**
+
+---
+
+## 下一步
+
+八个实验已经到顶了，剩下的差距不在这个仓库里：
+
+1. **补产品文档**（约 1.5 天）—— NoSQL 四产品 + DBbrain 功能列表 + 产品全景图，能把考纲折算分从 74 推到 85+。见 [`docs/L0` §3](docs/L0-八实验总结与考纲覆盖.md) 的 P0–P3 优先级表。
+2. **做模拟题**——按十章权重 40 单选 + 20 多选，用错题定位薄弱章节。
+3. **回归本职**——这套东西真正的用途是「面试时每个结论都有一个数字」，不是考试本身。

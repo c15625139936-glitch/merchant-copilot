@@ -177,6 +177,7 @@ mysql -h 127.0.0.1 -P 3306 -u root -e "DROP DATABASE pq_restore_check;"
 | Lab4 慢查询与索引 | ✅ 完成 2026-12-19 | [`docs/L4-本地实验记录.md`](docs/L4-本地实验记录.md) |
 | Lab5 主备切换与 RTO/RPO | ✅ 完成 2026-12-19 | [`docs/L5-本地实验记录.md`](docs/L5-本地实验记录.md) |
 | Lab6 安全加固与合规审计 | ✅ 完成 2026-12-19 | [`docs/L6-本地实验记录.md`](docs/L6-本地实验记录.md) · [`MLPS 映射`](submissions/lab6/MLPS-2.0-L3-mapping.md) |
+| Lab7 TDSQL-C 与分布式分片 | ✅ 完成 2026-12-19 | [`docs/L7-本地实验记录.md`](docs/L7-本地实验记录.md) |
 
 ## 后面的实验
 
@@ -187,7 +188,7 @@ mysql -h 127.0.0.1 -P 3306 -u root -e "DROP DATABASE pq_restore_check;"
 | Lab4 慢查询调优 | 慢日志 + `EXPLAIN ANALYZE` + 加索引对比 |
 | Lab5 主备切换 | 3310↔3311，测 RTO |
 | Lab6 安全合规 | 三账号 + `REQUIRE SSL` + TDE + `general_log` + 脱敏视图（见 `docs/L6`） |
-| Lab7 分片模拟 | 三库 + 路由层 |
+| Lab7 分片模拟 | 三 schema（`pq_shard0/1/2`）+ 路由与聚合陷阱（见 `docs/L7`） |
 | Lab8 PostgreSQL | `brew install postgresql@16` |
 
 每完成一个实验，把输出贴回来，先判读再进下一个。

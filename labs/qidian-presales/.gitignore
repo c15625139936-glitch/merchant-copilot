@@ -1,0 +1,10 @@
+*.pdf
+pages/
+ocr/
+sheets/
+qidian.txt
+ocred.md
+__pycache__/
+
+# 根目录 .gitignore 忽略 *.csv，本实验的样例数据需要入库
+!*.csv

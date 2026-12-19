@@ -176,6 +176,7 @@ mysql -h 127.0.0.1 -P 3306 -u root -e "DROP DATABASE pq_restore_check;"
 | Lab3 迁移演练 | ✅ 完成 2026-12-19 | [`docs/L3-本地实验记录.md`](docs/L3-本地实验记录.md) |
 | Lab4 慢查询与索引 | ✅ 完成 2026-12-19 | [`docs/L4-本地实验记录.md`](docs/L4-本地实验记录.md) |
 | Lab5 主备切换与 RTO/RPO | ✅ 完成 2026-12-19 | [`docs/L5-本地实验记录.md`](docs/L5-本地实验记录.md) |
+| Lab6 安全加固与合规审计 | ✅ 完成 2026-12-19 | [`docs/L6-本地实验记录.md`](docs/L6-本地实验记录.md) · [`MLPS 映射`](submissions/lab6/MLPS-2.0-L3-mapping.md) |
 
 ## 后面的实验
 
@@ -185,7 +186,7 @@ mysql -h 127.0.0.1 -P 3306 -u root -e "DROP DATABASE pq_restore_check;"
 | Lab3 迁移演练 | 需先建 3310/3311 两个实例，见 `docs/09` 第二节 |
 | Lab4 慢查询调优 | 慢日志 + `EXPLAIN ANALYZE` + 加索引对比 |
 | Lab5 主备切换 | 3310↔3311，测 RTO |
-| Lab6 安全合规 | 库内四账号 + `REQUIRE SSL` |
+| Lab6 安全合规 | 三账号 + `REQUIRE SSL` + TDE + `general_log` + 脱敏视图（见 `docs/L6`） |
 | Lab7 分片模拟 | 三库 + 路由层 |
 | Lab8 PostgreSQL | `brew install postgresql@16` |
 

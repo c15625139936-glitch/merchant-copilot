@@ -178,6 +178,7 @@ mysql -h 127.0.0.1 -P 3306 -u root -e "DROP DATABASE pq_restore_check;"
 | Lab5 主备切换与 RTO/RPO | ✅ 完成 2026-12-19 | [`docs/L5-本地实验记录.md`](docs/L5-本地实验记录.md) |
 | Lab6 安全加固与合规审计 | ✅ 完成 2026-12-19 | [`docs/L6-本地实验记录.md`](docs/L6-本地实验记录.md) · [`MLPS 映射`](submissions/lab6/MLPS-2.0-L3-mapping.md) |
 | Lab7 TDSQL-C 与分布式分片 | ✅ 完成 2026-12-19 | [`docs/L7-本地实验记录.md`](docs/L7-本地实验记录.md) |
+| Lab8 PostgreSQL + 备份恢复 | ✅ 完成 2026-12-19 | [`docs/L8-本地实验记录.md`](docs/L8-本地实验记录.md) |
 
 ## 后面的实验
 

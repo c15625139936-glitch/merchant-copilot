@@ -1,0 +1,473 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+cloudmall-pm / scripts/mall.py
+云Mall 对标商城 · 命令行演示器
+
+它把课件第三章「平台电商」的四个动作做成能跑的东西：
+    合单支付（一笔钱）→ 自动拆单（商家维度子订单）→ 商家发货履约 → 对账结算抽佣
+品牌版只是 split_type=SINGLE 的特例（不拆单、无平台补贴）。
+
+子命令：
+    init      建库 + 建表 + 灌种子数据
+    catalog   看货：商品 / SKU / 在售促销
+    quote     试算：不落库，只算优惠与实付（结算页口径）
+    order     下单：生成支付单 + 按商家拆单 + 锁库存
+    pay       支付：写资金冻结（FREEZE）
+    ship      发货：写发货单 + 状态流转
+    confirm   确认收货：解冻 + 平台佣金 + 会员积分
+    refund    售后退款：退款 + 库存回补 + 资金流水
+    dash      七张看板取数
+    check     七条质量红线校验
+    demo      一键跑通品牌版 + 平台版两条链路
+
+用法示例：
+    python3 scripts/mall.py init
+    python3 scripts/mall.py quote  --items 8:1,5:2,3:1 --member 1 --points 500
+    python3 scripts/mall.py order  --items 8:1,5:2,3:1 --member 1 --points 500
+"""
+import argparse
+import json
+import os
+import random
+import string
+import subprocess
+import sys
+from datetime import datetime
+from decimal import Decimal
+
+import pymysql
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+from promo_engine import money, quote  # noqa: E402
+
+DB = dict(
+    host=os.getenv("CM_HOST", "127.0.0.1"),
+    port=int(os.getenv("CM_PORT", "3306")),
+    user=os.getenv("CM_USER", "root"),
+    password=os.getenv("CM_PASS", ""),
+    database=os.getenv("CM_DB", "cloudmall"),
+    charset="utf8mb4",
+    autocommit=False,
+)
+
+
+def conn():
+    c = pymysql.connect(**DB)
+    c.set_charset("utf8mb4")
+    return c
+
+
+def no(prefix):
+    return prefix + datetime.now().strftime("%y%m%d%H%M%S") + "".join(random.choices(string.digits, k=3))
+
+
+# ============================================================
+# 取数
+# ============================================================
+def load_cart(cur, spec):
+    """'8:1,5:2' → [{sku_id,merchant_id,qty,unit_price}]"""
+    lines = []
+    for part in spec.split(","):
+        sku_id, qty = part.split(":")
+        cur.execute("""SELECT s.id, s.price, p.merchant_id, p.title, s.spec, p.limit_per_user
+                       FROM sku s JOIN product p ON p.id = s.product_id
+                       WHERE s.id = %s AND p.status = 'ON_SALE'""", (int(sku_id),))
+        r = cur.fetchone()
+        if not r:
+            raise SystemExit(f"SKU {sku_id} 不存在或非在售")
+        if r[5] and int(qty) > r[5]:
+            raise SystemExit(f"SKU {sku_id} 限购 {r[5]} 件，本次 {qty} 件")
+        lines.append({"sku_id": r[0], "unit_price": Decimal(str(r[1])),
+                      "merchant_id": r[2], "qty": int(qty), "title": r[3]})
+    return lines
+
+
+def load_promos(cur):
+    cur.execute("""SELECT id, merchant_id, type, rule_json, scope_json, priority, exclusive_group, stackable
+                   FROM promotion
+                   WHERE status='ONLINE' AND NOW() BETWEEN start_at AND end_at""")
+    out = []
+    for r in cur.fetchall():
+        out.append({"id": r[0], "merchant_id": r[1], "type": r[2],
+                    "rule": json.loads(r[3]), "scope": json.loads(r[4]) if r[4] else {},
+                    "priority": r[5], "exclusive_group": r[6], "stackable": r[7]})
+    return out
+
+
+def member_state(cur, mid):
+    cur.execute("SELECT id, nickname, points FROM `member` WHERE id=%s", (mid,))
+    return cur.fetchone()
+
+
+def usable_coupon(cur, mid, threshold_check=None):
+    cur.execute("""SELECT id, template_id FROM user_coupon
+                   WHERE member_id=%s AND status='UNUSED' AND expire_at > NOW()
+                   ORDER BY id LIMIT 1""", (mid,))
+    r = cur.fetchone()
+    if not r:
+        return None
+    cur.execute("SELECT amount, threshold FROM coupon_template WHERE id=%s", (r[1],))
+    t = cur.fetchone()
+    return {"id": r[0], "amount": t[0], "threshold": t[1]}
+
+
+# ============================================================
+# 子命令
+# ============================================================
+def cmd_init(args):
+    mysql = os.getenv("MYSQL_BIN", "mysql")
+    for f in ("01-schema.sql", "02-seed.sql"):
+        p = os.path.join(ROOT, "sql", f)
+        cmd = [mysql, "-h", DB["host"], "-P", str(DB["port"]), "-u", DB["user"]]
+        if DB["password"]:
+            cmd.append(f"-p{DB['password']}")
+        cmd += ["--default-character-set=utf8mb4", "--table"]
+        with open(p, "rb") as fh:
+            res = subprocess.run(cmd, stdin=fh, capture_output=True, text=True)
+        if res.returncode != 0:
+            print(res.stdout, res.stderr)
+            raise SystemExit(f"{f} 执行失败")
+        print(f"✔ {f}")
+    print("数据库 cloudmall 就绪")
+
+
+def cmd_catalog(args):
+    c = conn()
+    with c.cursor() as cur:
+        cur.execute("""SELECT p.title, s.id, s.price, s.stock, m.name, s.spec
+                       FROM sku s JOIN product p ON p.id=s.product_id
+                       JOIN merchant m ON m.id=p.merchant_id
+                       WHERE p.status='ON_SALE' ORDER BY p.merchant_id, s.id""")
+        print(f"{'SKU':>4}  {'商品':<20}{'价格':>9}{'库存':>7}  商家")
+        for t, sid, price, stock, mname, spec in cur.fetchall():
+            print(f"{sid:>4}  {t:<20}{float(price):>9.2f}{stock:>7}  {mname}")
+        print("\n在售促销：")
+        cur.execute("""SELECT id, COALESCE(m.name,'平台'), type, name, trigger_json, priority, exclusive_group, stackable
+                       FROM (SELECT id, merchant_id, type, name, rule_json AS trigger_json, priority,
+                                    exclusive_group, stackable
+                             FROM promotion WHERE status='ONLINE' AND NOW() BETWEEN start_at AND end_at) x
+                       LEFT JOIN merchant m ON m.id = x.merchant_id ORDER BY priority DESC""")
+        for pid, mname, typ, name, rule, pri, grp, st in cur.fetchall():
+            print(f"  #{pid} [{mname}] {typ:<14} {name:<28} 规则 {rule}  优先级 {pri} "
+                  f"互斥组 {grp} {'可叠加' if st else '独占'}")
+    c.close()
+
+
+def cmd_quote(args):
+    c = conn()
+    with c.cursor() as cur:
+        cart = load_cart(cur, args.items)
+        promos = load_promos(cur)
+        m = member_state(cur, args.member)
+        cp = usable_coupon(cur, args.member)
+        r = quote(cart, promos, coupon=cp, points_available=m[2], use_points=args.points)
+    print(f"会员 {m[1]}（积分 {m[2]}）")
+    for s in r["shops"]:
+        print(f"  商家 {s['merchant_id']}: 商品 {s['goods_amount']}  优惠 {s['promo_amount']}  净额 {s['net']}")
+        for l in s["lines"]:
+            print(f"    - {l['title']} x{l['qty']}  {l['amount']}  单品优惠 {l['item_discount']}  分摊 {l['alloc']}")
+    if r["platform_promo_id"]:
+        print(f"  平台满减 #{r['platform_promo_id']}：{r['platform_amount']}，"
+              f"按商家分摊 {[(k, str(v)) for k, v in r['platform_by_merchant'].items()]}")
+    print(f"  券抵扣 {r['coupon_amount']}   积分抵扣 {r['points_amount']}（{r['points_used']} 分）")
+    print(f"  ── 应付合计 {r['total']}")
+    c.close()
+
+
+def cmd_order(args):
+    c = conn()
+    try:
+        cur = c.cursor()
+        cart = load_cart(cur, args.items)
+        promos = load_promos(cur)
+        m = member_state(cur, args.member)
+        cp = usable_coupon(cur, args.member)
+        r = quote(cart, promos, coupon=cp, points_available=m[2], use_points=args.points)
+
+        # 运费：按店铺模板
+        freight_by_mid = {}
+        for s in r["shops"]:
+            cur.execute("SELECT freight_json FROM shop WHERE merchant_id=%s", (s["merchant_id"],))
+            fj = cur.fetchone()[0]
+            fj = json.loads(fj) if fj else {"free_over": 0, "fee": 0}
+            base = float(s["net"])
+            freight_by_mid[s["merchant_id"]] = 0.0 if (fj.get("free_over") and base >= fj["free_over"]) else float(fj.get("fee", 0))
+
+        from promo_engine import allocate
+        nets = [s["net"] for s in r["shops"]]
+        pts_shares = allocate(r["points_amount"], [float(n) for n in nets])
+
+        total = money(r["total"] + sum(freight_by_mid.values()))
+        pay_no = no("P")
+        cur.execute("INSERT INTO payment_order (pay_no, member_id, total_amount, status) VALUES (%s,%s,%s,'INIT')",
+                    (pay_no, args.member, total))
+        pay_id = cur.lastrowid
+        split = "SPLIT" if len(r["shops"]) > 1 else "SINGLE"
+
+        order_nos = []
+        for idx, s in enumerate(r["shops"]):
+            ono = no("O")
+            order_nos.append(ono)
+            freight = money(freight_by_mid[s["merchant_id"]])
+            pts_share = pts_shares[idx]
+            pay_amt = money(s["net"] - pts_share + freight)
+            cur.execute("""INSERT INTO `order`
+              (order_no,payment_order_id,merchant_id,member_id,split_type,status,
+               goods_amount,freight_amount,promo_amount,points_amount,pay_amount,receiver_json)
+              VALUES (%s,%s,%s,%s,%s,'PENDING_PAY',%s,%s,%s,%s,%s,%s)""",
+                        (ono, pay_id, s["merchant_id"], args.member, split,
+                         s["goods_amount"], freight, s["promo_amount"],
+                         pts_share, pay_amt,
+                         json.dumps({"name": "林小满", "phone": "138****0001", "addr": "深圳市南山区科技园"},
+                                    ensure_ascii=False)))
+            oid = cur.lastrowid
+            for l in s["lines"]:
+                cur.execute("""INSERT INTO order_item
+                  (order_id,sku_id,product_id,qty,unit_price,item_amount,discount_alloc,pay_amount,promo_snapshot)
+                  VALUES (%s,%s,(SELECT product_id FROM sku WHERE id=%s),%s,%s,%s,%s,%s,%s)""",
+                            (oid, l["sku_id"], l["sku_id"], l["qty"], l["unit_price"], l["amount"],
+                             l["alloc"], money(l["amount"] - l["alloc"]),
+                             json.dumps({"promotionId": r["platform_promo_id"],
+                                         "itemPromoId": l.get("item_promo_id")}, ensure_ascii=False)))
+                # 扣库存（条件更新防超卖：WHERE stock >= qty）
+                cur.execute("UPDATE sku SET stock=stock-%s, locked_stock=locked_stock+%s WHERE id=%s AND stock>=%s",
+                            (l["qty"], l["qty"], l["sku_id"], l["qty"]))
+                if cur.rowcount == 0:
+                    raise SystemExit(f"SKU {l['sku_id']} 库存不足，整单回滚")
+            cur.execute("""INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason)
+                           VALUES (%s,'NONE','PENDING_PAY','member','提交订单')""", (oid,))
+        c.commit()
+        print(f"支付单 {pay_no}  金额 {total}  模式 {split}")
+        for ono in order_nos:
+            print(f"  子订单 {ono}")
+        print("下一步：python3 scripts/mall.py pay --pay-no " + pay_no)
+    except SystemExit:
+        c.rollback()
+        raise
+    finally:
+        c.close()
+
+
+def cmd_pay(args):
+    c = conn()
+    try:
+        cur = c.cursor()
+        cur.execute("SELECT id,total_amount,status FROM payment_order WHERE pay_no=%s FOR UPDATE", (args.pay_no,))
+        p = cur.fetchone()
+        if not p or p[2] != "INIT":
+            raise SystemExit("支付单不存在或状态不是 INIT")
+        pid, amount = p[0], p[1]
+        cur.execute("UPDATE payment_order SET status='PAID', paid_at=NOW(), wx_transaction_id=%s WHERE id=%s",
+                    (no("WX"), pid))
+        cur.execute("SELECT id,order_no,merchant_id,promo_amount,pay_amount FROM `order` WHERE payment_order_id=%s", (pid,))
+        rows = cur.fetchall()
+        for oid, ono, mid, promo, pay_amt in rows:
+            cur.execute("UPDATE `order` SET status='PAID', paid_at=NOW() WHERE id=%s", (oid,))
+            cur.execute("INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason) VALUES (%s,'PENDING_PAY','PAID','system','支付成功')", (oid,))
+            # 冻结到商家二级商户号
+            cur.execute("""INSERT INTO fund_flow (biz_no,order_id,payment_order_id,merchant_id,action,wallet,direction,amount)
+                           VALUES (%s,%s,%s,%s,'FREEZE','MERCHANT_SUB','IN',%s)""", (ono, oid, pid, mid, pay_amt))
+        # 平台级满减的金额由平台补给商家（补差），从商家维度分别入账
+        cur.execute("""SELECT o.merchant_id, SUM(i.discount_alloc)
+                       FROM `order` o
+                       JOIN order_item i ON i.order_id = o.id
+                       JOIN promotion p ON p.id = CAST(JSON_UNQUOTE(
+                            JSON_EXTRACT(i.promo_snapshot,'$.promotionId')) AS UNSIGNED)
+                       WHERE o.payment_order_id = %s
+                         AND JSON_UNQUOTE(JSON_EXTRACT(p.scope_json,'$.scope')) = 'PLATFORM'
+                         AND p.type = 'FULL_REDUCE'
+                       GROUP BY o.merchant_id""", (pid,))
+        for mid, amt in cur.fetchall():
+            if float(amt) > 0:
+                cur.execute("""INSERT INTO fund_flow (biz_no,payment_order_id,merchant_id,action,wallet,direction,amount)
+                               VALUES (%s,%s,%s,'SUBSIDY','PLATFORM','OUT',%s)""",
+                            (args.pay_no + f"-SUB-{mid}", pid, mid, amt))
+        c.commit()
+        print(f"✔ 支付成功：{args.pay_no}  {amount} 元已冻结到各商家二级商户号")
+        print(f"  本次拆出 {len(rows)} 个子订单")
+        print("下一步：python3 scripts/mall.py ship --order-no <子订单号> --express 顺丰 --no SF123456")
+    except SystemExit:
+        c.rollback()
+        raise
+    finally:
+        c.close()
+
+
+def cmd_ship(args):
+    c = conn()
+    try:
+        cur = c.cursor()
+        cur.execute("SELECT id,status FROM `order` WHERE order_no=%s FOR UPDATE", (args.order_no,))
+        r = cur.fetchone()
+        if not r or r[1] != "PAID":
+            raise SystemExit("订单不存在或状态不是 PAID")
+        oid = r[0]
+        cur.execute("INSERT INTO shipment (order_id,express_company,tracking_no) VALUES (%s,%s,%s)",
+                    (oid, args.express, args.no))
+        cur.execute("UPDATE `order` SET status='SHIPPED', shipped_at=NOW() WHERE id=%s", (oid,))
+        cur.execute("INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason) VALUES (%s,'PAID','SHIPPED','merchant',%s)",
+                    (oid, f"{args.express} {args.no}"))
+        c.commit()
+        print(f"✔ 已发货：{args.order_no}  {args.express} {args.no}")
+        print("下一步：python3 scripts/mall.py confirm --order-no " + args.order_no)
+    finally:
+        c.close()
+
+
+def cmd_confirm(args):
+    c = conn()
+    try:
+        cur = c.cursor()
+        cur.execute("""SELECT o.id,o.status,o.pay_amount,o.member_id,o.merchant_id,m.commission_rate
+                       FROM `order` o JOIN merchant m ON m.id=o.merchant_id
+                       WHERE o.order_no=%s FOR UPDATE""", (args.order_no,))
+        r = cur.fetchone()
+        if not r or r[1] != "SHIPPED":
+            raise SystemExit("订单不存在或状态不是 SHIPPED")
+        oid, _, pay_amt, mid_member, mid_merchant, rate = r
+        cur.execute("UPDATE `order` SET status='COMPLETED', completed_at=NOW() WHERE id=%s", (oid,))
+        cur.execute("INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason) VALUES (%s,'SHIPPED','COMPLETED','member','确认收货')", (oid,))
+        commission = money(Decimal(str(pay_amt)) * Decimal(str(rate)))
+        cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
+                       VALUES (%s,%s,%s,'UNFREEZE','MERCHANT_SUB','IN',%s)""", (args.order_no, oid, mid_merchant, pay_amt))
+        if commission > 0:
+            cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
+                           VALUES (%s,%s,%s,'COMMISSION','PLATFORM','OUT',%s)""",
+                        (args.order_no, oid, mid_merchant, commission))
+        pts = int(float(pay_amt))
+        cur.execute("UPDATE `member` SET points=points+%s WHERE id=%s", (pts, mid_member))
+        cur.execute("SELECT points FROM `member` WHERE id=%s", (mid_member,))
+        bal = cur.fetchone()[0]
+        cur.execute("""INSERT INTO points_log (member_id,change_val,balance,biz_type,biz_no)
+                       VALUES (%s,%s,%s,'ORDER_REWARD',%s)""", (mid_member, pts, bal, args.order_no))
+        c.commit()
+        print(f"✔ 确认收货：{args.order_no}  解冻 {pay_amt}  平台佣金 {commission}  会员 +{pts} 积分")
+    finally:
+        c.close()
+
+
+def cmd_refund(args):
+    c = conn()
+    try:
+        cur = c.cursor()
+        cur.execute("""SELECT o.id,o.status,o.merchant_id,i.id,i.pay_amount,i.sku_id,i.qty
+                       FROM `order` o JOIN order_item i ON i.order_id=o.id
+                       WHERE o.order_no=%s ORDER BY i.id LIMIT 1""", (args.order_no,))
+        r = cur.fetchone()
+        if not r:
+            raise SystemExit("订单不存在")
+        oid, st, mid_merchant, iid, line_pay, sku_id, qty = r
+        if st not in ("PAID", "SHIPPED", "COMPLETED", "AFTER_SALE"):
+            raise SystemExit(f"状态 {st} 不允许售后")
+        amount = money(args.amount) if args.amount else Decimal(str(line_pay))
+        as_no = no("A")
+        cur.execute("""INSERT INTO after_sale (after_sale_no,order_id,order_item_id,type,reason,amount,status,done_at)
+                       VALUES (%s,%s,%s,'REFUND_ONLY',%s,%s,'DONE',NOW())""",
+                    (as_no, oid, iid, args.reason, amount))
+        cur.execute("UPDATE `order` SET status='REFUNDED' WHERE id=%s", (oid,))
+        cur.execute("INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason) VALUES (%s,%s,'REFUNDED','system',%s)",
+                    (oid, st, f"售后退款 {as_no}"))
+        cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
+                       VALUES (%s,%s,%s,'REFUND','MEMBER','OUT',%s)""", (as_no, oid, mid_merchant, amount))
+        cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
+                    (qty, qty, sku_id))
+        c.commit()
+        print(f"✔ 售后完成：{as_no}  退款 {amount}  库存回补 {qty} 件  SKU {sku_id}")
+    finally:
+        c.close()
+
+
+def _run_sql_file(name):
+    p = os.path.join(ROOT, "sql", name)
+    mysql = os.getenv("MYSQL_BIN", "mysql")
+    cmd = [mysql, "-h", DB["host"], "-P", str(DB["port"]), "-u", DB["user"]]
+    if DB["password"]:
+        cmd.append(f"-p{DB['password']}")
+    cmd += ["--default-character-set=utf8mb4", "--table", DB["database"]]
+    with open(p, "rb") as fh:
+        res = subprocess.run(cmd, stdin=fh, capture_output=True, text=True)
+    print(res.stdout.strip())
+    if res.returncode != 0:
+        print(res.stderr)
+
+
+def cmd_dash(args):
+    _run_sql_file("03-checks.sql")
+
+
+def cmd_check(args):
+    _run_sql_file("03-checks.sql")
+
+
+def cmd_demo(args):
+    """一键跑通：品牌版（单店）+ 平台版（合单拆单）各一单。"""
+    print("\n===== 品牌版：自营店单店下单（不拆单）=====")
+    cmd_order(argparse.Namespace(items="1:3", member=2, points=0))
+    print("\n===== 平台版：三个商家合单支付（自动拆单）=====")
+    cmd_order(argparse.Namespace(items="8:1,5:2,3:1", member=1, points=500))
+    c = conn()
+    with c.cursor() as cur:
+        cur.execute("SELECT pay_no FROM payment_order ORDER BY id DESC LIMIT 1")
+        pay_no = cur.fetchone()[0]
+        cur.execute("SELECT order_no FROM `order` WHERE payment_order_id=(SELECT id FROM payment_order WHERE pay_no=%s)", (pay_no,))
+        onos = [x[0] for x in cur.fetchall()]
+    c.close()
+    cmd_pay(argparse.Namespace(pay_no=pay_no))
+    for ono in onos:
+        cmd_ship(argparse.Namespace(order_no=ono, express="顺丰", no=no("SF")))
+    for ono in onos:
+        cmd_confirm(argparse.Namespace(order_no=ono))
+    print("\n===== 全链路完成，看数字 =====")
+    cmd_dash(None)
+
+
+def main():
+    p = argparse.ArgumentParser(description="云Mall 对标商城演示器")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("init").set_defaults(func=cmd_init)
+    sub.add_parser("catalog").set_defaults(func=cmd_catalog)
+
+    q = sub.add_parser("quote")
+    q.add_argument("--items", required=True, help="8:1,5:2 表示 SKU8 一件、SKU5 两件")
+    q.add_argument("--member", type=int, default=1)
+    q.add_argument("--points", type=int, default=0)
+    q.set_defaults(func=cmd_quote)
+
+    o = sub.add_parser("order")
+    o.add_argument("--items", required=True)
+    o.add_argument("--member", type=int, default=1)
+    o.add_argument("--points", type=int, default=0)
+    o.set_defaults(func=cmd_order)
+
+    for name, fn in (("pay", cmd_pay), ("confirm", cmd_confirm)):
+        s = sub.add_parser(name)
+        key = "--pay-no" if name == "pay" else "--order-no"
+        s.add_argument(key, required=True)
+        s.set_defaults(func=fn)
+
+    s = sub.add_parser("ship")
+    s.add_argument("--order-no", required=True)
+    s.add_argument("--express", default="顺丰")
+    s.add_argument("--no", default="SF000000")
+    s.set_defaults(func=cmd_ship)
+
+    s = sub.add_parser("refund")
+    s.add_argument("--order-no", required=True)
+    s.add_argument("--reason", default="不想要了")
+    s.add_argument("--amount", type=float, default=None)
+    s.set_defaults(func=cmd_refund)
+
+    sub.add_parser("dash").set_defaults(func=cmd_dash)
+    sub.add_parser("check").set_defaults(func=cmd_check)
+    sub.add_parser("demo").set_defaults(func=cmd_demo)
+
+    a = p.parse_args()
+    a.func(a)
+
+
+if __name__ == "__main__":
+    main()

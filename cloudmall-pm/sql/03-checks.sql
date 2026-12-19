@@ -1,0 +1,151 @@
+-- ============================================================
+-- cloudmall-pm / sql/03-checks.sql
+-- 两部分：
+--   A. 七条「质量红线」校验 —— 每条都应该是 0 行 / 通过
+--   B. 七张看板的指标口径 —— 每个指标写清分子分母，口径不同结果不同
+-- 用法：mysql ... < 03-checks.sql   或  脚本 mall.py check / dash
+-- ============================================================
+USE cloudmall;
+
+-- ============================================================
+-- A. 质量红线（对应课件第 4 章「质量红线 → 达成标准 → 检查点 → 目标值 100%」）
+-- ============================================================
+
+SELECT '=== R1 库存红线：不得为负、不得超卖 ===' AS red_line;
+SELECT sku_id, sku_code, stock, locked_stock
+FROM sku WHERE stock < 0 OR locked_stock < 0 OR locked_stock > stock;
+
+SELECT '=== R2 金额守恒：商品 + 运费 - 优惠 - 积分 = 实付 ===' AS red_line;
+SELECT order_no, goods_amount, freight_amount, promo_amount, points_amount, pay_amount,
+       ROUND(goods_amount + freight_amount - promo_amount - points_amount, 2) AS 应为实付
+FROM `order`
+WHERE ABS((goods_amount + freight_amount - promo_amount - points_amount) - pay_amount) > 0.005;
+
+SELECT '=== R3 拆单守恒：同一支付单下各子订单实付之和 = 支付单总额 ===' AS red_line;
+SELECT p.pay_no, p.total_amount AS 支付单金额,
+       SUM(o.pay_amount) AS 子订单合计,
+       ROUND(SUM(o.pay_amount) - p.total_amount, 2) AS 差额
+FROM payment_order p JOIN `order` o ON o.payment_order_id = p.id
+WHERE p.status IN ('PAID','PARTIAL_REFUND','REFUNDED')
+GROUP BY p.id, p.pay_no, p.total_amount
+HAVING ABS(SUM(o.pay_amount) - p.total_amount) > 0.005;
+
+SELECT '=== R4 分摊守恒：订单行优惠分摊之和 = 订单优惠总额 ===' AS red_line;
+SELECT o.order_no, o.promo_amount, ROUND(SUM(i.discount_alloc), 2) AS 分摊合计,
+       ROUND(SUM(i.discount_alloc) - o.promo_amount, 2) AS 差额
+FROM `order` o JOIN order_item i ON i.order_id = o.id
+GROUP BY o.id, o.order_no, o.promo_amount
+HAVING ABS(SUM(i.discount_alloc) - o.promo_amount) > 0.005;
+
+SELECT '=== R5 状态留痕：每个订单的当前状态必须有流转日志，且日志链首尾能对上 ===' AS red_line;
+SELECT o.order_no, o.status AS 当前状态,
+       (SELECT from_status FROM order_status_log l WHERE l.order_id = o.id ORDER BY l.id LIMIT 1) AS 首条from,
+       (SELECT to_status   FROM order_status_log l WHERE l.order_id = o.id ORDER BY l.id DESC LIMIT 1) AS 末条to,
+       (SELECT COUNT(*)    FROM order_status_log l WHERE l.order_id = o.id) AS 日志条数
+FROM `order` o
+WHERE o.status <> 'PENDING_PAY'
+  AND (SELECT to_status FROM order_status_log l WHERE l.order_id = o.id ORDER BY l.id DESC LIMIT 1) <> o.status;
+
+SELECT '=== R6a 资金对账：逐订单「冻结 = 解冻 + 已退 + 仍在冻结余额」 ===' AS red_line;
+-- 余额 > 0 的订单，状态只允许是 PAID / SHIPPED（钱还在商家二级商户号里冻着）
+SELECT * FROM (
+  SELECT o.order_no, o.status,
+         COALESCE(f.frozen,0)   AS 冻结,
+         COALESCE(f.unfrozen,0) AS 已解冻,
+         COALESCE(f.refunded,0) AS 已退,
+         ROUND(COALESCE(f.frozen,0) - COALESCE(f.unfrozen,0) - COALESCE(f.refunded,0), 2) AS 仍冻结余额
+  FROM `order` o
+  LEFT JOIN (
+    SELECT order_id,
+           SUM(CASE WHEN action='FREEZE'   AND direction='IN'  THEN amount END) AS frozen,
+           SUM(CASE WHEN action='UNFREEZE' AND direction='IN'  THEN amount END) AS unfrozen,
+           SUM(CASE WHEN action='REFUND'   AND direction='OUT' THEN amount END) AS refunded
+    FROM fund_flow GROUP BY order_id
+  ) f ON f.order_id = o.id
+  WHERE o.status IN ('PAID','SHIPPED','COMPLETED','REFUNDED','AFTER_SALE')
+) t
+WHERE t.仍冻结余额 > 0.005 AND t.status NOT IN ('PAID','SHIPPED');
+
+SELECT '=== R6b 佣金对账：已完成订单的佣金应 = 实付 × 抽佣比例（误差为 0）===' AS red_line;
+SELECT * FROM (
+  SELECT o.order_no, o.pay_amount, m.commission_rate,
+         ROUND(o.pay_amount * m.commission_rate, 2) AS 应收佣金,
+         COALESCE((SELECT SUM(amount) FROM fund_flow f
+                   WHERE f.order_id = o.id AND f.action='COMMISSION'), 0) AS 实际佣金
+  FROM `order` o JOIN merchant m ON m.id = o.merchant_id
+  WHERE o.status IN ('COMPLETED','REFUNDED')
+) t
+WHERE ABS(t.实际佣金 - t.应收佣金) > 0.005;
+
+SELECT '=== R7 售后红线：退款金额不得超过该行实付 ===' AS red_line;
+SELECT a.after_sale_no, a.amount AS 申请退款, i.pay_amount AS 该行实付,
+       ROUND(a.amount - i.pay_amount, 2) AS 超额
+FROM after_sale a JOIN order_item i ON i.id = a.order_item_id
+WHERE a.amount > i.pay_amount + 0.005;
+
+-- ============================================================
+-- B. 七张看板（口径写死在这里，避免「同一个词两套算法」）
+-- ============================================================
+
+SELECT '=== B1 经营看板：GMV 三个口径的差别 ===' AS dashboard;
+SELECT
+  -- 口径① 下单金额：所有成功提交的订单（排除已取消），含未支付
+  (SELECT COALESCE(SUM(pay_amount),0) FROM `order` WHERE status <> 'CANCELLED')      AS 下单金额,
+  -- 口径② 成交额：已支付（含后续退款），按下单时间归因
+  (SELECT COALESCE(SUM(pay_amount),0) FROM `order` WHERE paid_at IS NOT NULL)          AS 成交额,
+  -- 口径③ 实收：成交额 - 已退款成功金额
+  (SELECT COALESCE(SUM(pay_amount),0) FROM `order` WHERE paid_at IS NOT NULL)
+  - (SELECT COALESCE(SUM(amount),0) FROM after_sale WHERE status='DONE')               AS 实收,
+  (SELECT COUNT(*) FROM `order`)                                                       AS 订单数,
+  (SELECT COUNT(*) FROM `order` WHERE paid_at IS NOT NULL)                              AS 支付订单数;
+
+SELECT '=== B2 交易看板：支付成功率（分母是「发起支付」，不是「下单」）===' AS dashboard;
+SELECT COUNT(*) AS 支付单总数,
+       SUM(status IN ('PAID','PARTIAL_REFUND','REFUNDED')) AS 支付成功数,
+       ROUND(100 * SUM(status IN ('PAID','PARTIAL_REFUND','REFUNDED')) / NULLIF(COUNT(*),0), 2) AS 支付成功率百分比
+FROM payment_order;
+
+SELECT '=== B3 交易看板：客单价（分母是「去重支付买家数」）===' AS dashboard;
+SELECT ROUND(SUM(pay_amount),2) AS 成交额,
+       COUNT(DISTINCT member_id) AS 支付买家数,
+       ROUND(SUM(pay_amount) / NULLIF(COUNT(DISTINCT member_id),0), 2) AS 客单价
+FROM `order` WHERE paid_at IS NOT NULL;
+
+SELECT '=== B4 商品看板：动销率 = 有销量 SKU / 在售 SKU ===' AS dashboard;
+SELECT (SELECT COUNT(*) FROM product WHERE status='ON_SALE') AS 在售商品,
+       (SELECT COUNT(DISTINCT i.sku_id) FROM order_item i JOIN `order` o ON o.id=i.order_id WHERE o.paid_at IS NOT NULL) AS 有销量SKU,
+       (SELECT COUNT(*) FROM sku s JOIN product p ON p.id=s.product_id WHERE p.status='ON_SALE') AS 在售SKU,
+       ROUND(100 * (SELECT COUNT(DISTINCT i.sku_id) FROM order_item i JOIN `order` o ON o.id=i.order_id WHERE o.paid_at IS NOT NULL)
+             / NULLIF((SELECT COUNT(*) FROM sku s JOIN product p ON p.id=s.product_id WHERE p.status='ON_SALE'),0), 2) AS 动销率百分比;
+
+SELECT '=== B5 售后看板：退款率（按支付时间归因，不是退款时间）===' AS dashboard;
+SELECT ROUND(COALESCE(SUM(a.amount),0),2) AS 退款金额,
+       (SELECT ROUND(SUM(pay_amount),2) FROM `order` WHERE paid_at IS NOT NULL) AS 成交额,
+       ROUND(100 * COALESCE(SUM(a.amount),0)
+             / NULLIF((SELECT SUM(pay_amount) FROM `order` WHERE paid_at IS NOT NULL),0), 2) AS 退款率百分比,
+       COUNT(*) AS 售后单数
+FROM after_sale a WHERE a.status='DONE';
+
+SELECT '=== B6 履约看板：支付到发货的小时数 P50 / P90（不是平均值）===' AS dashboard;
+WITH t AS (
+  SELECT TIMESTAMPDIFF(MINUTE, paid_at, shipped_at)/60 AS hrs,
+         ROW_NUMBER() OVER (ORDER BY TIMESTAMPDIFF(MINUTE, paid_at, shipped_at)) AS rn,
+         COUNT(*) OVER () AS n
+  FROM `order` WHERE paid_at IS NOT NULL AND shipped_at IS NOT NULL
+)
+SELECT ROUND(AVG(hrs),2) AS 平均小时,
+       ROUND(MAX(CASE WHEN rn = CEIL(n*0.50) THEN hrs END),2) AS P50,
+       ROUND(MAX(CASE WHEN rn = CEIL(n*0.90) THEN hrs END),2) AS P90,
+       MAX(n) AS 样本数
+FROM t;
+
+SELECT '=== B7 营销看板：促销命中分布 + 平台补贴金额 ===' AS dashboard;
+SELECT COALESCE(p.name,'（未命中促销）') AS 促销,
+       COUNT(*) AS 命中订单行数,
+       ROUND(SUM(i.discount_alloc),2) AS 分摊优惠
+FROM order_item i
+LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.promotionId')) = CAST(p.id AS CHAR)
+GROUP BY p.name ORDER BY 分摊优惠 DESC;
+
+SELECT '=== B7+ 平台视角：补差支出（平台补贴的钱从哪出）===' AS dashboard;
+SELECT COALESCE(SUM(amount),0) AS 补差合计 FROM fund_flow WHERE action='SUBSIDY';

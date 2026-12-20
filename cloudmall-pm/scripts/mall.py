@@ -396,7 +396,8 @@ def _run_sql_file(name):
     cmd = [mysql, "-h", DB["host"], "-P", str(DB["port"]), "-u", DB["user"]]
     if DB["password"]:
         cmd.append(f"-p{DB['password']}")
-    cmd += ["--default-character-set=utf8mb4", "--table", DB["database"]]
+    # --force：一条语句出错不中断，一次把全部问题暴露出来（排查期用）
+    cmd += ["--default-character-set=utf8mb4", "--table", "--force", DB["database"]]
     with open(p, "rb") as fh:
         res = subprocess.run(cmd, stdin=fh, capture_output=True, text=True)
     print(res.stdout.strip())

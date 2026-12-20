@@ -12,7 +12,7 @@ USE cloudmall;
 -- ============================================================
 
 SELECT '=== R1 库存红线：不得为负、不得超卖 ===' AS red_line;
-SELECT sku_id, sku_code, stock, locked_stock
+SELECT id AS `sku_id`, sku_code, stock, locked_stock
 FROM sku WHERE stock < 0 OR locked_stock < 0 OR locked_stock > stock;
 
 SELECT '=== R2 金额守恒：商品 + 运费 - 优惠 - 积分 = 实付 ===' AS red_line;

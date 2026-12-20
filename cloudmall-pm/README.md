@@ -81,7 +81,7 @@ cloudmall-pm/
 | 步 | 主题 | 对应课件 | 做什么 | 命令 | 回贴什么 | 过关标准 |
 | --- | --- | --- | --- | --- | --- | --- |
 | **M0** | 对标与范围 | 全部 | 读 `docs/01`，划出你要做的范围（哪些做、哪些承认不做） | `python3 scripts/mall.py catalog` | 输出全文 | 能说出"8 个中心我覆盖了哪几个" |
-| **M1** | 建库与货架 | P9 P11 P12 | 建 19 表、灌 9 商品 | `mall.py init` | `SHOW TABLES` 行数 + 商品表 | 19 张表；限购 SKU 5 最多 2 件 |
+| **M1** | 建库与货架 | P9 P11 P12 | 建 19 表、灌 9 商品 | `mall.py init` | `SHOW TABLES` 行数 + 商品表 | 19 张表；限购 SKU 6（老白茶饼）最多 2 件 |
 | **M2** | 品牌版交易闭环 | P10 P14 P15 | 单店下单 → 支付 → 发货 → 确认收货 | `mall.py order --items 1:3` → `pay` → `ship` → `confirm` | 每步输出 + 最后 `check` | 状态走完 PENDING_PAY→PAID→SHIPPED→COMPLETED，R2/R5 绿 |
 | **M3** | 促销与分摊 | P18 | 跑引擎 4 个场景，再自己改一条规则看结果 | `python3 scripts/promo_engine.py` | 4 个场景输出 | 能解释 550.40 是怎么算出来的 |
 | **M4** | 平台版合单拆单 | P24 P26 | 三个商家商品一次结算 | `mall.py order --items 8:1,5:2,3:1 --member 1 --points 500` | 支付单号 + 3 个子订单号 | **1 个支付单拆 3 单**，R3 守恒 |

@@ -56,7 +56,10 @@ DB = dict(
 
 def conn():
     c = pymysql.connect(**DB)
-    c.set_charset("utf8mb4")
+    if hasattr(c, "set_character_set"):
+        c.set_character_set("utf8mb4")      # pymysql >= 1.1
+    else:
+        c.set_charset("utf8mb4")           # 老版本兜底
     return c
 
 
@@ -143,15 +146,22 @@ def cmd_catalog(args):
                        WHERE p.status='ON_SALE' ORDER BY p.merchant_id, s.id""")
         print(f"{'SKU':>4}  {'商品':<20}{'价格':>9}{'库存':>7}  商家")
         for t, sid, price, stock, mname, spec in cur.fetchall():
-            print(f"{sid:>4}  {t:<20}{float(price):>9.2f}{stock:>7}  {mname}")
+            spec_txt = ""
+            if spec:
+                try:
+                    spec_txt = " " + " / ".join(str(v) for v in json.loads(spec).values())
+                except Exception:
+                    spec_txt = ""
+            print(f"{sid:>4}  {t + spec_txt:<24}{float(price):>9.2f}{stock:>7}  {mname}")
         print("\n在售促销：")
-        cur.execute("""SELECT id, COALESCE(m.name,'平台'), type, name, trigger_json, priority, exclusive_group, stackable
-                       FROM (SELECT id, merchant_id, type, name, rule_json AS trigger_json, priority,
-                                    exclusive_group, stackable
-                             FROM promotion WHERE status='ONLINE' AND NOW() BETWEEN start_at AND end_at) x
-                       LEFT JOIN merchant m ON m.id = x.merchant_id ORDER BY priority DESC""")
+        cur.execute("""SELECT x.id, COALESCE(m.name,'平台'), x.type, x.name, x.rule_json,
+                              x.priority, x.exclusive_group, x.stackable
+                       FROM promotion x
+                       LEFT JOIN merchant m ON m.id = x.merchant_id
+                       WHERE x.status='ONLINE' AND NOW() BETWEEN x.start_at AND x.end_at
+                       ORDER BY x.priority DESC""")
         for pid, mname, typ, name, rule, pri, grp, st in cur.fetchall():
-            print(f"  #{pid} [{mname}] {typ:<14} {name:<28} 规则 {rule}  优先级 {pri} "
+            print(f"  #{pid} [{mname}] {typ:<14} {name:<26} 规则 {rule}  优先级 {pri} "
                   f"互斥组 {grp} {'可叠加' if st else '独占'}")
     c.close()
 
@@ -432,7 +442,7 @@ def main():
     sub.add_parser("catalog").set_defaults(func=cmd_catalog)
 
     q = sub.add_parser("quote")
-    q.add_argument("--items", required=True, help="8:1,5:2 表示 SKU8 一件、SKU5 两件")
+    q.add_argument("--items", required=True, help="8:1,5:2 表示 SKU 8 一件、SKU 5 两件")
     q.add_argument("--member", type=int, default=1)
     q.add_argument("--points", type=int, default=0)
     q.set_defaults(func=cmd_quote)

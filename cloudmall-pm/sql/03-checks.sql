@@ -106,7 +106,7 @@ SELECT COUNT(*) AS `支付单总数`,
 FROM payment_order;
 
 SELECT '=== B3 交易看板：客单价（分母是「去重支付买家数」）===' AS dashboard;
-SELECT ROUND(SUM(pay_amount),2) AS `成交额`,
+SELECT ROUND(COALESCE(SUM(pay_amount),0),2) AS `成交额`,
        COUNT(DISTINCT member_id) AS `支付买家数`,
        ROUND(SUM(pay_amount) / NULLIF(COUNT(DISTINCT member_id),0), 2) AS `客单价`
 FROM `order` WHERE paid_at IS NOT NULL;
@@ -120,7 +120,7 @@ SELECT (SELECT COUNT(*) FROM product WHERE status='ON_SALE') AS `在售商品`,
 
 SELECT '=== B5 售后看板：退款率（按支付时间归因，不是退款时间）===' AS dashboard;
 SELECT ROUND(COALESCE(SUM(a.amount),0),2) AS `退款金额`,
-       (SELECT ROUND(SUM(pay_amount),2) FROM `order` WHERE paid_at IS NOT NULL) AS `成交额`,
+       (SELECT ROUND(COALESCE(SUM(pay_amount),0),2) FROM `order` WHERE paid_at IS NOT NULL) AS `成交额`,
        ROUND(100 * COALESCE(SUM(a.amount),0)
              / NULLIF((SELECT SUM(pay_amount) FROM `order` WHERE paid_at IS NOT NULL),0), 2) AS `退款率百分比`,
        COUNT(*) AS `售后单数`

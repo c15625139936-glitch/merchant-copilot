@@ -204,7 +204,10 @@ def cmd_order(args):
             fj = cur.fetchone()[0]
             fj = json.loads(fj) if fj else {"free_over": 0, "fee": 0}
             base = float(s["net"])
-            freight_by_mid[s["merchant_id"]] = 0.0 if (fj.get("free_over") and base >= fj["free_over"]) else float(fj.get("fee", 0))
+            # 运费一律用 Decimal：金额绝不能用 float（会和 Decimal 相加直接抛 TypeError）
+            freight_by_mid[s["merchant_id"]] = (
+                money(0) if (fj.get("free_over") and base >= fj["free_over"]) else money(fj.get("fee", 0))
+            )
 
         from promo_engine import allocate
         nets = [s["net"] for s in r["shops"]]

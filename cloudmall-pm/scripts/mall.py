@@ -243,8 +243,10 @@ def cmd_order(args):
                   VALUES (%s,%s,(SELECT product_id FROM sku WHERE id=%s),%s,%s,%s,%s,%s,%s)""",
                             (oid, l["sku_id"], l["sku_id"], l["qty"], l["unit_price"], l["amount"],
                              l["alloc"], money(l["amount"] - l["alloc"]),
-                             json.dumps({"promotionId": r["platform_promo_id"],
-                                         "itemPromoId": l.get("item_promo_id")}, ensure_ascii=False)))
+                             json.dumps({"itemPromoId": l.get("item_promo_id"),
+                                         "shopPromoId": s.get("shop_promo_id"),
+                                         "platformPromoId": r["platform_promo_id"]},
+                                        ensure_ascii=False)))
                 # 扣库存（条件更新防超卖：WHERE stock >= qty）
                 cur.execute("UPDATE sku SET stock=stock-%s, locked_stock=locked_stock+%s WHERE id=%s AND stock>=%s",
                             (l["qty"], l["qty"], l["sku_id"], l["qty"]))

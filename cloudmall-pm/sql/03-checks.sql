@@ -89,8 +89,9 @@ WHERE a.amount > i.pay_amount + 0.005;
 
 SELECT '=== B1 经营看板：GMV 三个口径的差别 ===' AS dashboard;
 SELECT
-  -- 口径① 下单金额：所有成功提交的订单（排除已取消），含未支付
-  (SELECT COALESCE(SUM(pay_amount),0) FROM `order` WHERE status <> 'CANCELLED')      AS `下单金额`,
+  -- 口径① 下单金额：所有成功提交的订单（排除已取消），含未支付；用 goods_amount(原价)，
+  -- 不能用 pay_amount——否则口径①和②永远相等，这张看板就白做了
+  (SELECT COALESCE(SUM(goods_amount),0) FROM `order` WHERE status <> 'CANCELLED')    AS `下单金额`,
   -- 口径② 成交额：已支付（含后续退款），按下单时间归因
   (SELECT COALESCE(SUM(pay_amount),0) FROM `order` WHERE paid_at IS NOT NULL)          AS `成交额`,
   -- 口径③ 实收：成交额 - 已退款成功金额
@@ -139,13 +140,43 @@ SELECT ROUND(AVG(hrs),2) AS `平均小时`,
        MAX(n) AS `样本数`
 FROM t;
 
-SELECT '=== B7 营销看板：促销命中分布 + 平台补贴金额 ===' AS dashboard;
-SELECT COALESCE(p.name,'（未命中促销）') AS `促销`,
-       COUNT(*) AS `命中订单行数`,
-       ROUND(SUM(i.discount_alloc),2) AS `分摊优惠`
-FROM order_item i
-LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.promotionId')) = CAST(p.id AS CHAR)
-GROUP BY p.name ORDER BY `分摊优惠` DESC;
+SELECT '=== B7 营销看板：促销命中分布（按层归因；金额列含叠加，勿跨层相加）===' AS dashboard;
+SELECT `促销层级`, `促销`, COUNT(*) AS `命中订单行数`,
+       ROUND(SUM(discount_alloc),2) AS `命中行分摊合计`
+FROM (
+  -- 单品级
+  SELECT '单品级' AS `促销层级`,
+         COALESCE(p.name, CONCAT('促销#', JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')))) AS `促销`,
+         i.discount_alloc
+  FROM order_item i
+  LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')) = CAST(p.id AS CHAR)
+  WHERE JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId') IS NOT NULL
+  UNION ALL
+  -- 店铺级订单促销
+  SELECT '店铺级订单',
+         COALESCE(p.name, CONCAT('促销#', JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')))),
+         i.discount_alloc
+  FROM order_item i
+  LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')) = CAST(p.id AS CHAR)
+  WHERE JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId') IS NOT NULL
+  UNION ALL
+  -- 平台级订单促销
+  SELECT '平台级订单',
+         COALESCE(p.name, CONCAT('促销#', JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')))),
+         i.discount_alloc
+  FROM order_item i
+  LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')) = CAST(p.id AS CHAR)
+  WHERE JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId') IS NOT NULL
+  UNION ALL
+  -- 三层都没命中
+  SELECT '未命中任何促销', '—', i.discount_alloc
+  FROM order_item i
+  WHERE COALESCE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId'),
+                 JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId'),
+                 JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')) IS NULL
+) t
+GROUP BY `促销层级`, `促销`
+ORDER BY `命中订单行数` DESC, `促销层级`;
 
 SELECT '=== B7+ 平台视角：补差支出（平台补贴的钱从哪出）===' AS dashboard;
 SELECT COALESCE(SUM(amount),0) AS `补差合计` FROM fund_flow WHERE action='SUBSIDY';

@@ -399,13 +399,14 @@ def cmd_refund(args):
     c = conn()
     try:
         cur = c.cursor()
-        cur.execute("""SELECT o.id,o.status,o.merchant_id,i.id,i.pay_amount,i.sku_id,i.qty
+        cur.execute("""SELECT o.id,o.status,o.merchant_id,i.id,i.pay_amount,i.sku_id,i.qty,
+                              o.pay_amount,o.platform_discount
                        FROM `order` o JOIN order_item i ON i.order_id=o.id
                        WHERE o.order_no=%s ORDER BY i.id LIMIT 1""", (args.order_no,))
         r = cur.fetchone()
         if not r:
             raise SystemExit("订单不存在")
-        oid, st, mid_merchant, iid, line_pay, sku_id, qty = r
+        oid, st, mid_merchant, iid, line_pay, sku_id, qty, order_pay, platform_disc = r
         if st not in ("PAID", "SHIPPED", "COMPLETED", "AFTER_SALE"):
             raise SystemExit(f"状态 {st} 不允许售后")
         amount = money(args.amount) if args.amount else Decimal(str(line_pay))
@@ -426,10 +427,33 @@ def cmd_refund(args):
                     (oid, st, f"售后退款 {as_no}"))
         cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
                        VALUES (%s,%s,%s,'REFUND','MEMBER','OUT',%s)""", (as_no, oid, mid_merchant, amount))
+        # 修 BUG-115：退款必须冲回已收佣金，否则「钱退了、佣金照收」，商家白交。
+        # 规则：按「累计退款 / 订单实付」比例，把佣金冲到「还剩多少应收」。
+        # 用「目标值 − 当前净额」算差额，而不是乘本次退款比例——多次部分退款不会累积误差。
+        cur.execute("SELECT commission_rate FROM merchant WHERE id=%s", (mid_merchant,))
+        rate = cur.fetchone()[0]
+        full_comm = money((money(order_pay) + money(platform_disc)) * Decimal(str(rate)))
+        cur.execute("""SELECT COALESCE(SUM(CASE WHEN action='COMMISSION'     THEN amount END),0)
+                            - COALESCE(SUM(CASE WHEN action='COMMISSION_REV' THEN amount END),0)
+                       FROM fund_flow WHERE order_id=%s""", (oid,))
+        net_comm = money(cur.fetchone()[0])
+        rev = money(0)
+        if net_comm > 0 and money(order_pay) > 0:
+            cur.execute("SELECT COALESCE(SUM(amount),0) FROM after_sale WHERE order_id=%s AND status<>'REJECTED'", (oid,))
+            cum = money(cur.fetchone()[0])
+            ratio = min(cum / money(order_pay), Decimal("1"))
+            target = money(full_comm * (Decimal("1") - ratio))
+            rev = money(net_comm - target)
+            if rev > 0:
+                cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
+                               VALUES (%s,%s,%s,'COMMISSION_REV','PLATFORM','OUT',%s)""",
+                            (as_no + "-REV", oid, mid_merchant, rev))
         cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
                     (qty, qty, sku_id))
         c.commit()
         print(f"✔ 售后完成：{as_no}  退款 {amount}  库存回补 {qty} 件  SKU {sku_id}")
+        if rev > 0:
+            print(f"  佣金冲回 {rev}（该单佣金全额 {full_comm}，累计退款占实付 {(cum/money(order_pay)):.2%}）")
     finally:
         c.close()
 

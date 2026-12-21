@@ -266,7 +266,8 @@ CREATE TABLE fund_flow (
   order_id         INT UNSIGNED DEFAULT NULL,
   payment_order_id INT UNSIGNED DEFAULT NULL,
   merchant_id      INT UNSIGNED DEFAULT NULL,
-  action           ENUM('FREEZE','UNFREEZE','COMMISSION','SUBSIDY','REFUND','BILL') NOT NULL,
+  action           ENUM('FREEZE','UNFREEZE','COMMISSION','COMMISSION_REV','SUBSIDY','REFUND','BILL') NOT NULL
+                   COMMENT 'REV 结尾 = 反向流水（冲回），不改旧流水只挂新账',
   wallet           ENUM('MERCHANT_SUB','PLATFORM','MEMBER') NOT NULL,
   direction        ENUM('IN','OUT') NOT NULL,
   amount           DECIMAL(10,2) NOT NULL,

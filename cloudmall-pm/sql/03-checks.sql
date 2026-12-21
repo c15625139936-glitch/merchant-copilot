@@ -66,21 +66,26 @@ SELECT * FROM (
 ) t
 WHERE t.`仍冻结余额` > 0.005 AND t.status NOT IN ('PAID','SHIPPED');
 
-SELECT '=== R6b 佣金对账：佣金应 = 应收 × 抽佣比例（应收 = 实付 + 平台承担优惠）===' AS red_line;
--- 修 BUG-110/112 后：抽佣基数是「应收」，不是 pay_amount。pay_amount 是扣完平台补贴后的钱，
--- 拿它算佣金 = 平台补贴那部分让商家又交了一遍佣金。
+SELECT '=== R6b 佣金对账：佣金应 = 应收 × 抽佣比例 ×（1 − 退款率），双向守 ===' AS red_line;
+-- 两个方向都要守：
+--   ① 少收：佣金按 pay_amount 算（漏了平台补贴）→ 实际 < 应收
+--   ② 多收：退款了但没冲回佣金 → 实际 > 应收
+-- 「实际」= COMMISSION − COMMISSION_REV（反向流水只挂新账，不改旧流水）
 SELECT * FROM (
-  SELECT o.order_no, o.pay_amount,
-         o.platform_discount AS `平台承担`,
-         ROUND(o.pay_amount + o.platform_discount, 2) AS `应收`,
+  SELECT o.order_no, o.pay_amount, o.platform_discount AS `平台承担`,
+         COALESCE((SELECT SUM(a.amount) FROM after_sale a
+                   WHERE a.order_id = o.id AND a.status <> 'REJECTED'), 0) AS `已退`,
          m.commission_rate,
-         ROUND((o.pay_amount + o.platform_discount) * m.commission_rate, 2) AS `应收佣金`,
-         COALESCE((SELECT SUM(amount) FROM fund_flow f
-                   WHERE f.order_id = o.id AND f.action='COMMISSION'), 0) AS `实际佣金`
+         ROUND(ROUND((o.pay_amount + o.platform_discount) * m.commission_rate, 2)
+               * (1 - LEAST(COALESCE((SELECT SUM(a.amount) FROM after_sale a
+                                      WHERE a.order_id = o.id AND a.status <> 'REJECTED'), 0)
+                            / NULLIF(o.pay_amount, 0), 1)), 2) AS `应收佣金`,
+         COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='COMMISSION'), 0)
+         - COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='COMMISSION_REV'), 0) AS `实际净佣金`
   FROM `order` o JOIN merchant m ON m.id = o.merchant_id
-  WHERE o.status IN ('COMPLETED','REFUNDED')
+  WHERE o.status IN ('COMPLETED','REFUNDED','AFTER_SALE')
 ) t
-WHERE ABS(t.`实际佣金` - t.`应收佣金`) > 0.005;
+WHERE ABS(t.`实际净佣金` - t.`应收佣金`) > 0.005;
 
 SELECT '=== R6c 承担方对账：订单上的平台承担额必须 = 实际落给商家的补差流水 ===' AS red_line;
 SELECT o.order_no, o.platform_discount AS `订单平台承担`,

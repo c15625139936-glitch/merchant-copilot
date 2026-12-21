@@ -137,16 +137,25 @@
 | 规则 3 整单退完不差 1 分 | **R4** 分摊守恒（尾差归位） | `mall.py check` |
 | 规则 4 运费规则 | 订单 `freight_amount` 不参与行分摊 | 看 `order_item` 无运费字段 |
 | 规则 6 承担方 | **R6b** 佣金按商家实得算 | `mall.py check` |
-| 数据规则"累计退不超行数量" | 售后单 `amount` + 历史累加校验 | 需补一条 SQL（见下） |
+| 数据规则"累计退不超行数量" | **R8** 累计退款 ≤ 行实付（含处理中） | `mall.py check` |
 
-**唯一还没做的一条校验**（诚实缺口，也是你的下一步练习）：
+**R8 已落地**（`sql/03-checks.sql`），且比最初的草稿严格一档：
 
 ```sql
--- 同一订单行的累计退款不得超过行实付
-SELECT i.id, i.pay_amount, SUM(a.amount) AS 累计退款
-FROM order_item i JOIN after_sale a ON a.order_item_id = i.id AND a.status='DONE'
-GROUP BY i.id, i.pay_amount
-HAVING SUM(a.amount) > i.pay_amount + 0.005;
+-- 同一订单行的「已退成功 + 处理中」不得超过该行实付
+SELECT * FROM (
+  SELECT i.id, i.pay_amount,
+         COALESCE(SUM(CASE WHEN a.status='DONE' THEN a.amount END),0) AS `已退成功`,
+         COALESCE(SUM(CASE WHEN a.status IN ('APPLY','AUDITING','APPROVED','RETURNING','REFUNDING')
+                           THEN a.amount END),0) AS `处理中`
+  FROM order_item i JOIN `order` o ON o.id=i.order_id
+  LEFT JOIN after_sale a ON a.order_item_id=i.id AND a.status<>'REJECTED'
+  GROUP BY i.id, i.pay_amount
+) t WHERE t.`已退成功` + t.`处理中` > t.`pay_amount` + 0.005;
 ```
 
-**把这条加进 `03-checks.sql` 作为 R8，你就完成了一次真实的"PRD → 校验"闭环。**
+**两处关键差别，就是这个练习的价值：**
+
+1. **必须把「处理中」算进去**。只算 `DONE` 等于"退成功了才报警"——那时钱已经出去了，红线只能当事故记录，不能当拦截线。
+2. **`LEFT JOIN` + `COALESCE`**。用 `INNER JOIN` 只会检查"有过售后的行"，没售后的行天然安全但也就查不到全量；用 LEFT JOIN 才能顺带确认"没售后的行确实没退款"。
+3. **已知边界**：整单售后（`order_item_id IS NULL`）不在这条断言的覆盖范围，需要按订单维度另算——**写清边界比假装全覆盖更专业。**

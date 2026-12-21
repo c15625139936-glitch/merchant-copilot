@@ -83,11 +83,29 @@ SELECT * FROM (
 ) t
 WHERE ABS(t.`实际佣金` - t.`应收佣金`) > 0.005;
 
-SELECT '=== R7 售后红线：退款金额不得超过该行实付 ===' AS red_line;
+SELECT '=== R7 售后红线：单笔退款金额不得超过该行实付 ===' AS red_line;
 SELECT a.after_sale_no, a.amount AS `申请退款`, i.pay_amount AS `该行实付`,
        ROUND(a.amount - i.pay_amount, 2) AS `超额`
 FROM after_sale a JOIN order_item i ON i.id = a.order_item_id
 WHERE a.amount > i.pay_amount + 0.005;
+
+SELECT '=== R8 累计退款红线：同一订单行的「已退 + 处理中」不得超过该行实付 ===' AS red_line;
+-- R7 只防单笔超退，防不住「拆成三笔各退 40，实付只有 100」这种蚂蚁搬家。
+-- 判定把处理中的单一起算进去：等它退成功了就已经晚了。
+-- 注：整单售后（order_item_id IS NULL）不在此断言范围，需按订单维度另算。
+SELECT * FROM (
+  SELECT i.id AS `订单行ID`, o.order_no AS `订单号`, i.sku_id AS `SKU`,
+         i.pay_amount AS `该行实付`,
+         COALESCE(SUM(CASE WHEN a.status='DONE' THEN a.amount END), 0) AS `已退成功`,
+         COALESCE(SUM(CASE WHEN a.status IN ('APPLY','AUDITING','APPROVED','RETURNING','REFUNDING')
+                           THEN a.amount END), 0) AS `处理中`,
+         ROUND(COALESCE(SUM(a.amount), 0) - i.pay_amount, 2) AS `超额`
+  FROM order_item i
+  JOIN `order` o ON o.id = i.order_id
+  LEFT JOIN after_sale a ON a.order_item_id = i.id AND a.status <> 'REJECTED'
+  GROUP BY i.id, o.order_no, i.sku_id, i.pay_amount
+) t
+WHERE t.`已退成功` + t.`处理中` > t.`该行实付` + 0.005;
 
 -- ============================================================
 -- B. 七张看板（口径写死在这里，避免「同一个词两套算法」）

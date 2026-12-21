@@ -25,7 +25,7 @@ ALTER TABLE fund_flow
 -- ------------------------------------------------------------
 INSERT INTO fund_flow (biz_no, order_id, merchant_id, action, wallet, direction, amount)
 SELECT CONCAT('BF-', t.order_no, '-REV'), t.order_id, t.merchant_id,
-       'COMMISSION_REV', 'PLATFORM', 'OUT', t.`应冲回`
+       'COMMISSION_REV', 'PLATFORM', 'OUT', ROUND(t.`净佣金` - t.`目标净佣金`, 2)
 FROM (
   SELECT o.id AS order_id, o.order_no, o.merchant_id,
          ROUND(COALESCE((SELECT SUM(f.amount) FROM fund_flow f

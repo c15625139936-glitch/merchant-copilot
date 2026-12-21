@@ -171,9 +171,9 @@ FROM (
   -- 三层都没命中
   SELECT '未命中任何促销', '—', i.discount_alloc
   FROM order_item i
-  WHERE JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')) = 'NULL'
-    AND JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')) = 'NULL'
-    AND JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')) = 'NULL'
+  WHERE COALESCE(JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')),'NULL') = 'NULL'
+    AND COALESCE(JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')),'NULL') = 'NULL'
+    AND COALESCE(JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')),'NULL') = 'NULL'
 ) t
 GROUP BY `促销层级`, `促销`
 ORDER BY `命中订单行数` DESC, `促销层级`;

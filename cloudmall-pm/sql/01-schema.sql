@@ -185,6 +185,10 @@ CREATE TABLE `order` (
   goods_amount     DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '商品原价合计',
   freight_amount   DECIMAL(10,2) NOT NULL DEFAULT 0,
   promo_amount     DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '优惠合计（含券）',
+  merchant_discount DECIMAL(10,2) NOT NULL DEFAULT 0
+                   COMMENT '商家承担优惠（单品+店铺级），从商家应收里扣',
+  platform_discount DECIMAL(10,2) NOT NULL DEFAULT 0
+                   COMMENT '平台承担优惠（平台级满减+平台券+积分），由 SUBSIDY 补给商家',
   points_amount    DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '积分抵扣金额',
   pay_amount       DECIMAL(10,2) NOT NULL DEFAULT 0 COMMENT '实付 = goods + freight - promo - points',
   receiver_json    JSON DEFAULT NULL,

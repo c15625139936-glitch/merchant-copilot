@@ -199,6 +199,10 @@ def quote(cart_lines, promotions, coupon=None, points_available=0, use_points=0)
             "shop_promo_id": r["promo"]["promo"]["id"] if r["promo"] else None,
             "goods_amount": sum((l["amount"] for l in ls), money(0)),
             "item_discount": item_disc_total,
+            # 按「谁承担」拆开：店铺级和单品级是商家自己出血，平台级和平台券是平台出血
+            "shop_promo_amount": shop_promo,
+            "platform_amount": money(plat_by_mid[mid]),
+            "coupon_amount": money(coupon_by_mid[mid]),
             "promo_amount": money(item_disc_total + order_level),
             "net": money(subtotal - order_level),
             "lines": ls,

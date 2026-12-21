@@ -66,22 +66,39 @@ SELECT * FROM (
 ) t
 WHERE t.`仍冻结余额` > 0.005 AND t.status NOT IN ('PAID','SHIPPED');
 
-SELECT '=== R6b 佣金对账：佣金应 = 应收 × 抽佣比例（应收 = 实付 + 平台补差）===' AS red_line;
--- 修 BUG-110 后：抽佣基数是「应收」，不是 pay_amount。pay_amount 是扣完平台补贴后的钱，
+SELECT '=== R6b 佣金对账：佣金应 = 应收 × 抽佣比例（应收 = 实付 + 平台承担优惠）===' AS red_line;
+-- 修 BUG-110/112 后：抽佣基数是「应收」，不是 pay_amount。pay_amount 是扣完平台补贴后的钱，
 -- 拿它算佣金 = 平台补贴那部分让商家又交了一遍佣金。
 SELECT * FROM (
   SELECT o.order_no, o.pay_amount,
-         COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='SUBSIDY'), 0) AS `平台补差`,
-         ROUND(o.pay_amount + COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='SUBSIDY'), 0), 2) AS `应收`,
+         o.platform_discount AS `平台承担`,
+         ROUND(o.pay_amount + o.platform_discount, 2) AS `应收`,
          m.commission_rate,
-         ROUND((o.pay_amount + COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='SUBSIDY'), 0))
-               * m.commission_rate, 2) AS `应收佣金`,
+         ROUND((o.pay_amount + o.platform_discount) * m.commission_rate, 2) AS `应收佣金`,
          COALESCE((SELECT SUM(amount) FROM fund_flow f
                    WHERE f.order_id = o.id AND f.action='COMMISSION'), 0) AS `实际佣金`
   FROM `order` o JOIN merchant m ON m.id = o.merchant_id
   WHERE o.status IN ('COMPLETED','REFUNDED')
 ) t
 WHERE ABS(t.`实际佣金` - t.`应收佣金`) > 0.005;
+
+SELECT '=== R6c 承担方对账：订单上的平台承担额必须 = 实际落给商家的补差流水 ===' AS red_line;
+SELECT o.order_no, o.platform_discount AS `订单平台承担`,
+       COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id=o.id AND f.action='SUBSIDY'), 0) AS `补差流水`,
+       ROUND(o.platform_discount - COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id=o.id AND f.action='SUBSIDY'), 0), 2) AS `差额`
+FROM `order` o
+WHERE o.platform_discount > 0
+  AND ABS(o.platform_discount - COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id=o.id AND f.action='SUBSIDY'), 0)) > 0.005;
+
+SELECT '=== R6d 承担方守恒：商家承担 + 平台承担 + 积分抵扣 = 优惠总额 + 积分抵扣 ===' AS red_line;
+-- 换成人话：goods - pay + freight 必须正好等于「商家承担 + 平台承担」，一分不差
+SELECT order_no, goods_amount, freight_amount, pay_amount,
+       merchant_discount, platform_discount,
+       ROUND(goods_amount + freight_amount - pay_amount
+             - merchant_discount - platform_discount, 2) AS `不守恒差额`
+FROM `order`
+WHERE ABS(goods_amount + freight_amount - pay_amount
+          - merchant_discount - platform_discount) > 0.005;
 
 SELECT '=== R7 售后红线：单笔退款金额不得超过该行实付 ===' AS red_line;
 SELECT a.after_sale_no, a.amount AS `申请退款`, i.pay_amount AS `该行实付`,

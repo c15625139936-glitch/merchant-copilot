@@ -241,13 +241,18 @@ def cmd_order(args):
             freight = money(freight_by_mid[s["merchant_id"]])
             pts_share = pts_shares[idx]
             pay_amt = money(s["net"] - pts_share + freight)
+            # 修 BUG-112：优惠必须按「谁承担」记账，不能混在 promo_amount 里。
+            # 商家承担 = 单品优惠 + 店铺级优惠；平台承担 = 平台级优惠 + 平台券 + 积分抵扣。
+            merchant_disc = money(s["item_discount"] + s["shop_promo_amount"])
+            platform_disc = money(s["platform_amount"] + s["coupon_amount"] + pts_share)
             cur.execute("""INSERT INTO `order`
               (order_no,payment_order_id,merchant_id,member_id,split_type,status,
-               goods_amount,freight_amount,promo_amount,points_amount,pay_amount,receiver_json)
-              VALUES (%s,%s,%s,%s,%s,'PENDING_PAY',%s,%s,%s,%s,%s,%s)""",
+               goods_amount,freight_amount,promo_amount,merchant_discount,platform_discount,
+               points_amount,pay_amount,receiver_json)
+              VALUES (%s,%s,%s,%s,%s,'PENDING_PAY',%s,%s,%s,%s,%s,%s,%s,%s)""",
                         (ono, pay_id, s["merchant_id"], args.member, split,
                          s["goods_amount"], freight, s["promo_amount"],
-                         pts_share, pay_amt,
+                         merchant_disc, platform_disc, pts_share, pay_amt,
                          json.dumps({"name": "林小满", "phone": "138****0001", "addr": "深圳市南山区科技园"},
                                     ensure_ascii=False)))
             oid = cur.lastrowid
@@ -299,19 +304,15 @@ def cmd_pay(args):
             # 冻结到商家二级商户号
             cur.execute("""INSERT INTO fund_flow (biz_no,order_id,payment_order_id,merchant_id,action,wallet,direction,amount)
                            VALUES (%s,%s,%s,%s,'FREEZE','MERCHANT_SUB','IN',%s)""", (ono, oid, pid, mid, pay_amt))
-        # 平台级优惠（满减/折扣）由平台承担，必须单独落一笔 SUBSIDY 补给商家
-        # 修 BUG-110 第 1 处：快照里存的键是 platformPromoId，原来查 promotionId → 永远查不到 → 补差恒为 0
-        cur.execute("""SELECT o.id, o.merchant_id, SUM(i.discount_alloc)
-                       FROM `order` o
-                       JOIN order_item i ON i.order_id = o.id
-                       WHERE o.payment_order_id = %s
-                         AND COALESCE(JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')),'NULL') <> 'NULL'
-                       GROUP BY o.id, o.merchant_id""", (pid,))
-        for oid, mid, amt in cur.fetchall():
-            if float(amt) > 0:
-                cur.execute("""INSERT INTO fund_flow (biz_no,order_id,payment_order_id,merchant_id,action,wallet,direction,amount)
-                               VALUES (%s,%s,%s,%s,'SUBSIDY','PLATFORM','OUT',%s)""",
-                            (args.pay_no + f"-SUB-{mid}", oid, pid, mid, amt))
+        # 修 BUG-112：补差金额直接读订单上的平台承担额，不再从行快照里反推。
+        # 原来用 SUM(order_item.discount_alloc) 反推，那列是「整行优惠」（店铺+平台+券混在一起），
+        # 结果把商家自己打的 9 折也当成平台补贴补给了商家（136.40 而不是 80.00）。
+        cur.execute("""SELECT id, merchant_id, platform_discount FROM `order`
+                       WHERE payment_order_id=%s AND platform_discount > 0""", (pid,))
+        for oid, mid, plat_disc in cur.fetchall():
+            cur.execute("""INSERT INTO fund_flow (biz_no,order_id,payment_order_id,merchant_id,action,wallet,direction,amount)
+                           VALUES (%s,%s,%s,%s,'SUBSIDY','PLATFORM','OUT',%s)""",
+                        (args.pay_no + f"-SUB-{mid}", oid, pid, mid, plat_disc))
         c.commit()
         print(f"✔ 支付成功：{args.pay_no}  {amount} 元已冻结到各商家二级商户号")
         print(f"  本次拆出 {len(rows)} 个子订单")
@@ -359,8 +360,7 @@ def cmd_confirm(args):
         cur.execute("INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason) VALUES (%s,'SHIPPED','COMPLETED','member','确认收货')", (oid,))
         # 修 BUG-110 第 2 处：抽佣基数不能是 pay_amount（那是扣完平台补贴的钱），
         # 应收 = 商家实付 + 平台补差，佣金按应收算，否则平台补贴等于让商家再交一遍佣金
-        cur.execute("""SELECT COALESCE(SUM(amount),0) FROM fund_flow
-                       WHERE order_id=%s AND action='SUBSIDY'""", (oid,))
+        cur.execute("SELECT platform_discount FROM `order` WHERE id=%s", (oid,))
         subsidy = money(cur.fetchone()[0])
         receivable = money(Decimal(str(pay_amt)) + subsidy)
         commission = money(receivable * Decimal(str(rate)))

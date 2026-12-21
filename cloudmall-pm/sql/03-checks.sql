@@ -114,7 +114,7 @@ WHERE a.amount > i.pay_amount + 0.005;
 SELECT '=== R8 累计退款红线：同一订单行的「已退 + 处理中」不得超过该行实付 ===' AS red_line;
 -- R7 只防单笔超退，防不住「拆成三笔各退 40，实付只有 100」这种蚂蚁搬家。
 -- 判定把处理中的单一起算进去：等它退成功了就已经晚了。
--- 注：整单售后（order_item_id IS NULL）不在此断言范围，需按订单维度另算。
+-- 注：整单售后（order_item_id IS NULL）不在本条范围，由下面的 R8b 按订单维度守。
 SELECT * FROM (
   SELECT i.id AS `订单行ID`, o.order_no AS `订单号`, i.sku_id AS `SKU`,
          i.pay_amount AS `该行实付`,
@@ -128,6 +128,24 @@ SELECT * FROM (
   GROUP BY i.id, o.order_no, i.sku_id, i.pay_amount
 ) t
 WHERE t.`已退成功` + t.`处理中` > t.`该行实付` + 0.005;
+
+SELECT '=== R8b 整单售后红线：订单维度「已退 + 处理中」不得超过该订单实付 ===' AS red_line;
+-- R8 只管到"行"，整单售后（order_item_id IS NULL）在行维度上是隐形的：
+--   一条 order_item_id=NULL、amount=整单实付的售后，R8 的 LEFT JOIN 根本挂不上任何行 → R8 永远空。
+-- 这条把同一订单下的「行售后 + 整单售后」合并到订单维度再判一次，
+-- 顺带守住"既整单退、又按行退同一批货"这种重复退款。
+SELECT * FROM (
+  SELECT o.order_no AS `订单号`, o.pay_amount AS `订单实付`,
+         COALESCE(SUM(CASE WHEN a.status = 'DONE' THEN a.amount END), 0) AS `已退成功`,
+         COALESCE(SUM(CASE WHEN a.status IN ('APPLY','AUDITING','APPROVED','RETURNING','REFUNDING')
+                           THEN a.amount END), 0) AS `处理中`,
+         COALESCE(SUM(CASE WHEN a.order_item_id IS NULL THEN 1 ELSE 0 END), 0) AS `整单售后单数`,
+         ROUND(COALESCE(SUM(a.amount), 0) - o.pay_amount, 2) AS `超额`
+  FROM `order` o
+  LEFT JOIN after_sale a ON a.order_id = o.id AND a.status <> 'REJECTED'
+  GROUP BY o.id, o.order_no, o.pay_amount
+) t
+WHERE t.`已退成功` + t.`处理中` > t.`订单实付` + 0.005;
 
 -- ============================================================
 -- B. 七张看板（口径写死在这里，避免「同一个词两套算法」）

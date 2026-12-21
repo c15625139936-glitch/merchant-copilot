@@ -139,7 +139,8 @@ SELECT
   (SELECT COALESCE(SUM(pay_amount),0) FROM `order` WHERE paid_at IS NOT NULL)
   - (SELECT COALESCE(SUM(amount),0) FROM after_sale WHERE status='DONE')               AS `实收`,
   (SELECT COUNT(*) FROM `order` WHERE status <> 'CANCELLED')                           AS `订单数`,
-  (SELECT COUNT(*) FROM `order` WHERE paid_at IS NOT NULL)                              AS `支付订单数`;
+  -- 注意：这一列数的是「子订单」，不是「支付单」。合单 1 张支付单会出 3 行，别和 B2 的支付单数混看。
+  (SELECT COUNT(*) FROM `order` WHERE paid_at IS NOT NULL)                              AS `已支付子订单数`;
 
 SELECT '=== B2 交易看板：支付成功率（分母是「发起支付」，不是「下单」）===' AS dashboard;
 SELECT COUNT(*) AS `支付单总数`,
@@ -183,7 +184,7 @@ FROM t;
 
 SELECT '=== B7 营销看板：促销命中分布（按层归因；金额列含叠加，勿跨层相加）===' AS dashboard;
 SELECT `促销层级`, `促销`, COUNT(*) AS `命中订单行数`,
-       ROUND(SUM(discount_alloc),2) AS `命中行分摊合计`
+       ROUND(SUM(discount_alloc),2) AS `命中行整行优惠(含叠加)`
 FROM (
   -- 单品级
   SELECT '单品级' AS `促销层级`,
@@ -233,6 +234,19 @@ SELECT '=== B7++ 补差明细：哪一单、哪个商家、多少钱 ===' AS das
 SELECT f.biz_no AS `流水号`, f.order_id AS `子订单ID`, f.merchant_id AS `商家`,
        f.amount AS `补差金额`, f.created_at AS `记账时间`
 FROM fund_flow f WHERE f.action='SUBSIDY' ORDER BY f.id;
+
+SELECT '=== B9 承担方看板：优惠到底谁出的钱（按订单表，不按行快照）===' AS dashboard;
+-- 这是回答「平台补贴多少、商家让利多少」唯一可信的口径。
+-- B7 的金额列是「整行优惠」，含叠加，只能看促销热度，不能当钱看。
+SELECT COALESCE(SUM(goods_amount),0)      AS `商品原价`,
+       COALESCE(SUM(merchant_discount),0) AS `商家承担优惠`,
+       COALESCE(SUM(platform_discount),0) AS `平台承担优惠`,
+       COALESCE(SUM(points_amount),0)     AS `其中积分抵扣`,
+       COALESCE(SUM(freight_amount),0)    AS `运费`,
+       COALESCE(SUM(pay_amount),0)        AS `买家实付`,
+       ROUND(COALESCE(SUM(goods_amount + freight_amount - pay_amount
+                         - merchant_discount - platform_discount),0),2) AS `勾稽差额(应为0)`
+FROM `order` WHERE status <> 'CANCELLED';
 
 SELECT '=== B8 配置体检：哪些促销配置永远不会生效 ===' AS dashboard;
 SELECT * FROM (

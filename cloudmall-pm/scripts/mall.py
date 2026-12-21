@@ -392,6 +392,13 @@ def cmd_refund(args):
         if st not in ("PAID", "SHIPPED", "COMPLETED", "AFTER_SALE"):
             raise SystemExit(f"状态 {st} 不允许售后")
         amount = money(args.amount) if args.amount else Decimal(str(line_pay))
+        # 前置拦截：累计退款不得超过该行实付（R7 是事后审计，这里先挡住，别等红线报警）
+        cur.execute("""SELECT COALESCE(SUM(amount),0) FROM after_sale
+                       WHERE order_item_id=%s AND status='DONE'""", (iid,))
+        refunded = money(cur.fetchone()[0])
+        if refunded + amount > money(line_pay):
+            raise SystemExit(f"退款超限：该行实付 {money(line_pay)}，已退 {refunded}，本次 {amount} 超出 "
+                             f"{money(refunded + amount - money(line_pay))}")
         as_no = no("A")
         cur.execute("""INSERT INTO after_sale (after_sale_no,order_id,order_item_id,type,reason,amount,status,done_at)
                        VALUES (%s,%s,%s,'REFUND_ONLY',%s,%s,'DONE',NOW())""",

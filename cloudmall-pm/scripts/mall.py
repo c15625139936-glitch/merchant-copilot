@@ -409,6 +409,42 @@ def cmd_refund(args):
         c.close()
 
 
+def cmd_cancel(args):
+    """取消未支付订单：状态流转 + 库存回补 + 支付单关闭。订单只能取消，不能删除。"""
+    c = conn()
+    try:
+        cur = c.cursor()
+        cur.execute("SELECT id,status,payment_order_id FROM `order` WHERE order_no=%s", (args.order_no,))
+        r = cur.fetchone()
+        if not r:
+            raise SystemExit("订单不存在")
+        oid, st, pay_id = r
+        if st != "PENDING_PAY":
+            raise SystemExit(f"状态 {st} 不允许取消（只有未支付的 PENDING_PAY 可以）")
+
+        cur.execute("SELECT sku_id,qty FROM order_item WHERE order_id=%s", (oid,))
+        for sku_id, qty in cur.fetchall():
+            cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
+                        (qty, qty, sku_id))
+
+        cur.execute("UPDATE `order` SET status='CANCELLED', closed_at=NOW() WHERE id=%s", (oid,))
+        cur.execute("""INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason)
+                       VALUES (%s,%s,'CANCELLED','member',%s)""", (oid, st, args.reason))
+
+        # 支付单下所有子订单都取消了，支付单才能关闭
+        if pay_id:
+            cur.execute("""SELECT COUNT(*) FROM `order`
+                           WHERE payment_order_id=%s AND status<>'CANCELLED'""", (pay_id,))
+            left = cur.fetchone()[0]
+            if left == 0:
+                cur.execute("UPDATE payment_order SET status='CLOSED' WHERE id=%s AND status='INIT'", (pay_id,))
+                print("  支付单已关闭（CLOSED）")
+        c.commit()
+        print(f"✔ 已取消：{args.order_no}  {st} → CANCELLED  库存已回补  原因：{args.reason}")
+    finally:
+        c.close()
+
+
 def _run_sql_file(name):
     p = os.path.join(ROOT, "sql", name)
     mysql = os.getenv("MYSQL_BIN", "mysql")
@@ -485,6 +521,11 @@ def main():
     s.add_argument("--express", default="顺丰")
     s.add_argument("--no", default="SF000000")
     s.set_defaults(func=cmd_ship)
+
+    cx = sub.add_parser("cancel")
+    cx.add_argument("--order-no", required=True)
+    cx.add_argument("--reason", default="用户取消")
+    cx.set_defaults(func=cmd_cancel)
 
     s = sub.add_parser("refund")
     s.add_argument("--order-no", required=True)

@@ -37,7 +37,7 @@ cloudmall-pm/
 │   └── 03-checks.sql                7 条红线 + 7 张看板
 ├── scripts/
 │   ├── promo_engine.py              促销引擎（纯标准库，可单独跑）
-│   └── mall.py                      命令行演示器：init/quote/order/pay/ship/confirm/refund/dash/check/demo
+│   └── mall.py                      命令行演示器：init/quote/order/pay/ship/confirm/cancel/refund/dash/check/demo
 └── submissions/                     放你自己填的验收报告、UAT 跟踪表
 ```
 

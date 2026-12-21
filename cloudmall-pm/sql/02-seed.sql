@@ -63,7 +63,7 @@ INSERT INTO sku (id,product_id,spec,price,stock,sku_code) VALUES
 -- ---------- 促销：5 条，故意做成「同组互斥 + 跨组叠加」的典型局面 ----------
 INSERT INTO promotion (id,merchant_id,type,name,rule_json,scope_json,start_at,end_at,priority,exclusive_group,stackable,status) VALUES
 (1,1,'FULL_REDUCE','自营店满 199 减 30','{"threshold":199,"reduce":30}','{"scope":"SHOP"}',DATE_SUB(NOW(),INTERVAL 7 DAY),DATE_ADD(NOW(),INTERVAL 30 DAY),100,'ORDER',1,'ONLINE'),
-(2,2,'FULL_DISCOUNT','茶铺全场 9 折','{"rate":0.90}','{"scope":"SHOP"}',DATE_SUB(NOW(),INTERVAL 7 DAY),DATE_ADD(NOW(),INTERVAL 30 DAY),200,'ITEM',1,'ONLINE'),
+(2,2,'FULL_DISCOUNT','茶铺全场 9 折','{"rate":0.90}','{"scope":"SHOP"}',DATE_SUB(NOW(),INTERVAL 7 DAY),DATE_ADD(NOW(),INTERVAL 30 DAY),200,'ORDER',1,'ONLINE'),
 (3,3,'FLASH_SALE','四件套限时秒杀 299','{"flashPrice":299.00}','{"skuIds":[8]}',DATE_SUB(NOW(),INTERVAL 1 DAY),DATE_ADD(NOW(),INTERVAL 3 DAY),300,'ITEM',0,'ONLINE'),
 (4,NULL,'FULL_REDUCE','平台满 500 减 80（平台补贴）','{"threshold":500,"reduce":80}','{"scope":"PLATFORM"}',DATE_SUB(NOW(),INTERVAL 7 DAY),DATE_ADD(NOW(),INTERVAL 30 DAY),50,'ORDER',1,'ONLINE'),
 (5,NULL,'POINTS_DEDUCT','100 积分抵 1 元','{"pointsPerYuan":100}','{"scope":"PLATFORM"}',DATE_SUB(NOW(),INTERVAL 30 DAY),DATE_ADD(NOW(),INTERVAL 300 DAY),10,'NONE',1,'ONLINE');

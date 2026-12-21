@@ -150,7 +150,7 @@ FROM (
          i.discount_alloc
   FROM order_item i
   LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')) = CAST(p.id AS CHAR)
-  WHERE JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId') IS NOT NULL
+  WHERE JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')) <> 'NULL'
   UNION ALL
   -- 店铺级订单促销
   SELECT '店铺级订单',
@@ -158,7 +158,7 @@ FROM (
          i.discount_alloc
   FROM order_item i
   LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')) = CAST(p.id AS CHAR)
-  WHERE JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId') IS NOT NULL
+  WHERE JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')) <> 'NULL'
   UNION ALL
   -- 平台级订单促销
   SELECT '平台级订单',
@@ -166,17 +166,39 @@ FROM (
          i.discount_alloc
   FROM order_item i
   LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')) = CAST(p.id AS CHAR)
-  WHERE JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId') IS NOT NULL
+  WHERE JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')) <> 'NULL'
   UNION ALL
   -- 三层都没命中
   SELECT '未命中任何促销', '—', i.discount_alloc
   FROM order_item i
-  WHERE COALESCE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId'),
-                 JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId'),
-                 JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')) IS NULL
+  WHERE JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')) = 'NULL'
+    AND JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')) = 'NULL'
+    AND JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')) = 'NULL'
 ) t
 GROUP BY `促销层级`, `促销`
 ORDER BY `命中订单行数` DESC, `促销层级`;
 
 SELECT '=== B7+ 平台视角：补差支出（平台补贴的钱从哪出）===' AS dashboard;
 SELECT COALESCE(SUM(amount),0) AS `补差合计` FROM fund_flow WHERE action='SUBSIDY';
+
+SELECT '=== B8 配置体检：哪些促销配置永远不会生效 ===' AS dashboard;
+SELECT * FROM (
+  -- 订单一层的优惠（满减/折扣）被配进单品互斥组：引擎的订单级只认 ORDER 组
+  SELECT p.id AS `促销ID`, p.name AS `促销`, p.type AS `类型`,
+         p.exclusive_group AS `互斥组`,
+         CONCAT('scope=', JSON_UNQUOTE(JSON_EXTRACT(p.scope_json,'$.scope'))) AS `作用域`,
+         '层级错配：订单级优惠配进单品互斥组，两条计算路径都不会走到' AS `问题`
+  FROM promotion p
+  WHERE p.exclusive_group='ITEM'
+    AND p.type IN ('FULL_REDUCE','FULL_DISCOUNT')
+    AND JSON_UNQUOTE(JSON_EXTRACT(p.scope_json,'$.scope')) IN ('SHOP','PLATFORM')
+  UNION ALL
+  -- 单品层的优惠被配进订单互斥组
+  SELECT p.id, p.name, p.type, p.exclusive_group,
+         CONCAT('skuIds=', JSON_UNQUOTE(JSON_EXTRACT(p.scope_json,'$.skuIds'))),
+         '层级错配：单品优惠配进订单互斥组，单品路径不会走到'
+  FROM promotion p
+  WHERE p.exclusive_group='ORDER'
+    AND p.type IN ('FLASH_SALE','GROUP_BUY')
+) x ORDER BY `促销ID`;
+

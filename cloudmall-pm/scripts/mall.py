@@ -214,6 +214,20 @@ def cmd_order(args):
         pts_shares = allocate(r["points_amount"], [float(n) for n in nets])
 
         total = money(r["total"] + sum(freight_by_mid.values()))
+
+        # 幂等守门：120 秒内同一会员、同一金额、仍未支付的支付单 = 重复提交
+        # 生产做法应是「客户端 token + 唯一索引」，这里是可跑的最小近似
+        cur.execute("""SELECT p.pay_no FROM payment_order p
+                       WHERE p.member_id=%s AND p.total_amount=%s AND p.status='INIT'
+                         AND p.created_at >= DATE_SUB(NOW(), INTERVAL 120 SECOND)
+                       ORDER BY p.id DESC LIMIT 1""", (args.member, total))
+        dup = cur.fetchone()
+        if dup and not getattr(args, "idem", False):
+            print(f"⚠ 120 秒内已有同金额未支付单 {dup[0]}（{total} 元），判定为重复提交，已拦截新建。")
+            print(f"  要继续支付原单：python3 scripts/mall.py pay --pay-no {dup[0]}")
+            print("  确实要再下一单：在命令末尾加 --idem")
+            return
+
         pay_no = no("P")
         cur.execute("INSERT INTO payment_order (pay_no, member_id, total_amount, status) VALUES (%s,%s,%s,'INIT')",
                     (pay_no, args.member, total))
@@ -457,6 +471,7 @@ def main():
     o.add_argument("--items", required=True)
     o.add_argument("--member", type=int, default=1)
     o.add_argument("--points", type=int, default=0)
+    o.add_argument("--idem", action="store_true", help="跳过 120 秒重复提交拦截")
     o.set_defaults(func=cmd_order)
 
     for name, fn in (("pay", cmd_pay), ("confirm", cmd_confirm)):

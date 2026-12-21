@@ -97,7 +97,7 @@ SELECT
   -- 口径③ 实收：成交额 - 已退款成功金额
   (SELECT COALESCE(SUM(pay_amount),0) FROM `order` WHERE paid_at IS NOT NULL)
   - (SELECT COALESCE(SUM(amount),0) FROM after_sale WHERE status='DONE')               AS `实收`,
-  (SELECT COUNT(*) FROM `order`)                                                       AS `订单数`,
+  (SELECT COUNT(*) FROM `order` WHERE status <> 'CANCELLED')                           AS `订单数`,
   (SELECT COUNT(*) FROM `order` WHERE paid_at IS NOT NULL)                              AS `支付订单数`;
 
 SELECT '=== B2 交易看板：支付成功率（分母是「发起支付」，不是「下单」）===' AS dashboard;
@@ -149,6 +149,7 @@ FROM (
          COALESCE(p.name, CONCAT('促销#', JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')))) AS `促销`,
          i.discount_alloc
   FROM order_item i
+  JOIN `order` o ON o.id=i.order_id AND o.status <> 'CANCELLED'
   LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')) = CAST(p.id AS CHAR)
   WHERE JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')) <> 'NULL'
   UNION ALL
@@ -157,6 +158,7 @@ FROM (
          COALESCE(p.name, CONCAT('促销#', JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')))),
          i.discount_alloc
   FROM order_item i
+  JOIN `order` o ON o.id=i.order_id AND o.status <> 'CANCELLED'
   LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')) = CAST(p.id AS CHAR)
   WHERE JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')) <> 'NULL'
   UNION ALL
@@ -165,12 +167,14 @@ FROM (
          COALESCE(p.name, CONCAT('促销#', JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')))),
          i.discount_alloc
   FROM order_item i
+  JOIN `order` o ON o.id=i.order_id AND o.status <> 'CANCELLED'
   LEFT JOIN promotion p ON JSON_UNQUOTE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')) = CAST(p.id AS CHAR)
   WHERE JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')) <> 'NULL'
   UNION ALL
   -- 三层都没命中
   SELECT '未命中任何促销', '—', i.discount_alloc
   FROM order_item i
+  JOIN `order` o ON o.id=i.order_id AND o.status <> 'CANCELLED'
   WHERE COALESCE(JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.itemPromoId')),'NULL') = 'NULL'
     AND COALESCE(JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.shopPromoId')),'NULL') = 'NULL'
     AND COALESCE(JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')),'NULL') = 'NULL'

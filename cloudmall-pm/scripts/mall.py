@@ -299,21 +299,19 @@ def cmd_pay(args):
             # 冻结到商家二级商户号
             cur.execute("""INSERT INTO fund_flow (biz_no,order_id,payment_order_id,merchant_id,action,wallet,direction,amount)
                            VALUES (%s,%s,%s,%s,'FREEZE','MERCHANT_SUB','IN',%s)""", (ono, oid, pid, mid, pay_amt))
-        # 平台级满减的金额由平台补给商家（补差），从商家维度分别入账
-        cur.execute("""SELECT o.merchant_id, SUM(i.discount_alloc)
+        # 平台级优惠（满减/折扣）由平台承担，必须单独落一笔 SUBSIDY 补给商家
+        # 修 BUG-110 第 1 处：快照里存的键是 platformPromoId，原来查 promotionId → 永远查不到 → 补差恒为 0
+        cur.execute("""SELECT o.id, o.merchant_id, SUM(i.discount_alloc)
                        FROM `order` o
                        JOIN order_item i ON i.order_id = o.id
-                       JOIN promotion p ON p.id = CAST(JSON_UNQUOTE(
-                            JSON_EXTRACT(i.promo_snapshot,'$.promotionId')) AS UNSIGNED)
                        WHERE o.payment_order_id = %s
-                         AND JSON_UNQUOTE(JSON_EXTRACT(p.scope_json,'$.scope')) = 'PLATFORM'
-                         AND p.type = 'FULL_REDUCE'
-                       GROUP BY o.merchant_id""", (pid,))
-        for mid, amt in cur.fetchall():
+                         AND COALESCE(JSON_TYPE(JSON_EXTRACT(i.promo_snapshot,'$.platformPromoId')),'NULL') <> 'NULL'
+                       GROUP BY o.id, o.merchant_id""", (pid,))
+        for oid, mid, amt in cur.fetchall():
             if float(amt) > 0:
-                cur.execute("""INSERT INTO fund_flow (biz_no,payment_order_id,merchant_id,action,wallet,direction,amount)
-                               VALUES (%s,%s,%s,'SUBSIDY','PLATFORM','OUT',%s)""",
-                            (args.pay_no + f"-SUB-{mid}", pid, mid, amt))
+                cur.execute("""INSERT INTO fund_flow (biz_no,order_id,payment_order_id,merchant_id,action,wallet,direction,amount)
+                               VALUES (%s,%s,%s,%s,'SUBSIDY','PLATFORM','OUT',%s)""",
+                            (args.pay_no + f"-SUB-{mid}", oid, pid, mid, amt))
         c.commit()
         print(f"✔ 支付成功：{args.pay_no}  {amount} 元已冻结到各商家二级商户号")
         print(f"  本次拆出 {len(rows)} 个子订单")
@@ -359,21 +357,40 @@ def cmd_confirm(args):
         oid, _, pay_amt, mid_member, mid_merchant, rate = r
         cur.execute("UPDATE `order` SET status='COMPLETED', completed_at=NOW() WHERE id=%s", (oid,))
         cur.execute("INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason) VALUES (%s,'SHIPPED','COMPLETED','member','确认收货')", (oid,))
-        commission = money(Decimal(str(pay_amt)) * Decimal(str(rate)))
+        # 修 BUG-110 第 2 处：抽佣基数不能是 pay_amount（那是扣完平台补贴的钱），
+        # 应收 = 商家实付 + 平台补差，佣金按应收算，否则平台补贴等于让商家再交一遍佣金
+        cur.execute("""SELECT COALESCE(SUM(amount),0) FROM fund_flow
+                       WHERE order_id=%s AND action='SUBSIDY'""", (oid,))
+        subsidy = money(cur.fetchone()[0])
+        receivable = money(Decimal(str(pay_amt)) + subsidy)
+        commission = money(receivable * Decimal(str(rate)))
         cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
                        VALUES (%s,%s,%s,'UNFREEZE','MERCHANT_SUB','IN',%s)""", (args.order_no, oid, mid_merchant, pay_amt))
         if commission > 0:
             cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
                            VALUES (%s,%s,%s,'COMMISSION','PLATFORM','OUT',%s)""",
                         (args.order_no, oid, mid_merchant, commission))
-        pts = int(float(pay_amt))
-        cur.execute("UPDATE `member` SET points=points+%s WHERE id=%s", (pts, mid_member))
-        cur.execute("SELECT points FROM `member` WHERE id=%s", (mid_member,))
-        bal = cur.fetchone()[0]
-        cur.execute("""INSERT INTO points_log (member_id,change_val,balance,biz_type,biz_no)
-                       VALUES (%s,%s,%s,'ORDER_REWARD',%s)""", (mid_member, pts, bal, args.order_no))
+        # 修 BUG-111：积分按「实付 + 上期结转小数」累计后取整，余数留在 points_carry，
+        # 下次凑够 1 分再发。原来直接 int(pay_amount)，每单的小数尾数被永久丢掉。
+        cur.execute("SELECT points, points_carry FROM `member` WHERE id=%s FOR UPDATE", (mid_member,))
+        pts_bal, carry = cur.fetchone()
+        acc = money(Decimal(str(pay_amt)) + Decimal(str(carry)))
+        pts = int(acc)
+        new_carry = money(acc - pts)
+        if pts > 0:
+            cur.execute("UPDATE `member` SET points=points+%s, points_carry=%s WHERE id=%s",
+                        (pts, new_carry, mid_member))
+            cur.execute("SELECT points FROM `member` WHERE id=%s", (mid_member,))
+            bal = cur.fetchone()[0]
+            cur.execute("""INSERT INTO points_log (member_id,change_val,balance,biz_type,biz_no)
+                           VALUES (%s,%s,%s,'ORDER_REWARD',%s)""", (mid_member, pts, bal, args.order_no))
+        else:
+            cur.execute("UPDATE `member` SET points_carry=%s WHERE id=%s", (new_carry, mid_member))
+            bal = pts_bal
         c.commit()
-        print(f"✔ 确认收货：{args.order_no}  解冻 {pay_amt}  平台佣金 {commission}  会员 +{pts} 积分")
+        print(f"✔ 确认收货：{args.order_no}")
+        print(f"  解冻 {pay_amt}   平台补差 {subsidy}   应收 {receivable}   平台佣金 {commission}（{rate:.2%}）")
+        print(f"  会员 +{pts} 积分（本次结余 {new_carry} 结转下次）  当前积分 {bal}")
     finally:
         c.close()
 

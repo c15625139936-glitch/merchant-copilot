@@ -66,10 +66,16 @@ SELECT * FROM (
 ) t
 WHERE t.`仍冻结余额` > 0.005 AND t.status NOT IN ('PAID','SHIPPED');
 
-SELECT '=== R6b 佣金对账：已完成订单的佣金应 = 实付 × 抽佣比例（误差为 0）===' AS red_line;
+SELECT '=== R6b 佣金对账：佣金应 = 应收 × 抽佣比例（应收 = 实付 + 平台补差）===' AS red_line;
+-- 修 BUG-110 后：抽佣基数是「应收」，不是 pay_amount。pay_amount 是扣完平台补贴后的钱，
+-- 拿它算佣金 = 平台补贴那部分让商家又交了一遍佣金。
 SELECT * FROM (
-  SELECT o.order_no, o.pay_amount, m.commission_rate,
-         ROUND(o.pay_amount * m.commission_rate, 2) AS `应收佣金`,
+  SELECT o.order_no, o.pay_amount,
+         COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='SUBSIDY'), 0) AS `平台补差`,
+         ROUND(o.pay_amount + COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='SUBSIDY'), 0), 2) AS `应收`,
+         m.commission_rate,
+         ROUND((o.pay_amount + COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='SUBSIDY'), 0))
+               * m.commission_rate, 2) AS `应收佣金`,
          COALESCE((SELECT SUM(amount) FROM fund_flow f
                    WHERE f.order_id = o.id AND f.action='COMMISSION'), 0) AS `实际佣金`
   FROM `order` o JOIN merchant m ON m.id = o.merchant_id
@@ -183,7 +189,15 @@ GROUP BY `促销层级`, `促销`
 ORDER BY `命中订单行数` DESC, `促销层级`;
 
 SELECT '=== B7+ 平台视角：补差支出（平台补贴的钱从哪出）===' AS dashboard;
-SELECT COALESCE(SUM(amount),0) AS `补差合计` FROM fund_flow WHERE action='SUBSIDY';
+SELECT COALESCE(SUM(amount),0) AS `补差合计`,
+       COUNT(*)                 AS `补差笔数`,
+       COUNT(DISTINCT merchant_id) AS `涉及商家数`
+FROM fund_flow WHERE action='SUBSIDY';
+
+SELECT '=== B7++ 补差明细：哪一单、哪个商家、多少钱 ===' AS dashboard;
+SELECT f.biz_no AS `流水号`, f.order_id AS `子订单ID`, f.merchant_id AS `商家`,
+       f.amount AS `补差金额`, f.created_at AS `记账时间`
+FROM fund_flow f WHERE f.action='SUBSIDY' ORDER BY f.id;
 
 SELECT '=== B8 配置体检：哪些促销配置永远不会生效 ===' AS dashboard;
 SELECT * FROM (

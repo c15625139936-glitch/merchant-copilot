@@ -295,6 +295,8 @@ CREATE TABLE `member` (
   phone         VARCHAR(20) DEFAULT NULL,
   level         TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '会员等级 1-5',
   points        INT NOT NULL DEFAULT 0 COMMENT '可用积分',
+  points_carry  DECIMAL(10,2) NOT NULL DEFAULT 0.00
+                COMMENT '积分不足 1 分的余额结转（修 BUG-111：按单截断会累计少发）',
   tags          JSON DEFAULT NULL COMMENT '["高价值","母婴"]',
   source        VARCHAR(16) NOT NULL DEFAULT 'MINIAPP',
   registered_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

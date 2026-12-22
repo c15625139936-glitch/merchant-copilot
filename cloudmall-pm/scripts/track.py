@@ -12,6 +12,12 @@ cloudmall-pm / scripts/track.py
     漏斗的口径（会话去重、跳出率、归因）在没有分布的数据上验不出来。
     手写 5 条事件只能验证"能跑"，验不出"一人看 10 次不该算 10 个 UV"。
 
+M17 起，分工改了（这是这一轮最重要的一处）：
+    synth 只造"逛"——落地 / 详情 / 加购 / 点结算，事件 is 合成（session_id 以 SYN 开头）；
+    "下单 / 支付"两格**必须由业务自己打点**（mall.py 的 _track_biz），
+    因为那两格一旦造假，漏斗末端的转化率就是编的。
+    想看到真实下单进漏斗：python3 scripts/mall.py order --items 1:1 --member 2 --session <SYN...>
+
 用法：
     python3 scripts/track.py synth --sessions 120 --seed 42
     python3 scripts/track.py report --type item_view --session S001 --sku 5 --source search
@@ -80,40 +86,34 @@ def cmd_report(a):
 
 
 def cmd_synth(a):
-    """按概率模型造会话：落地 → 详情 → 加购 → 下单 → 支付，各步按转化率衰减。
+    """按概率模型造"逛"的会话：落地 → 详情 → 加购 → 点结算。
 
-    两个刻意的设计，都是被第一次跑出来的数"打回来"才加的：
-      1. 每个页面都要报 page_view（详情/购物车/订单/收银台）。
+    三个刻意的设计，都是被真实跑出来的数"打回来"才加的：
+      1. 每个页面都要报 page_view（详情/购物车/订单）。
          只报落地页的 page_view 会让"跳出率"恒等于 100% —— 因为每个会话
          都只有 1 次 page_view。数算得对，数据模型是错的。
-      2. 默认 TRUNCATE 再灌（合成数据必须可重放）。追加会让看板把两轮
-         数据叠在一起，读数就废了。要追加用 --keep。
+      2. 只删自己造的会话（session_id LIKE 'SYN%'），不再 TRUNCATE 全表。
+         以前 TRUNCATE 是"合成数据必须可重放"的办法，但 M17 之后表里还有
+         业务自己写的事件——TRUNCATE 会把它们一起删掉，漏斗直接断成两截。
+      3. **不造 order_submit / pay_success**。这两格交给业务（mall.py）。
+         想造一个"真实下单"的会话，用 --pick 拿到会话号，再拿它去下单。
     """
     random.seed(a.seed)
     ensure_table()
     c = conn()
     with c.cursor() as cur:
         if not a.keep:
-            cur.execute("TRUNCATE TABLE event_log")
+            cur.execute("DELETE FROM event_log WHERE session_id LIKE 'SYN%%'")
         cur.execute("SELECT id FROM sku ORDER BY id")
         skus = [r[0] for r in cur.fetchall()]
-        # biz_no 语义是"这张单据在各自表里的编号"，不是同一个东西：
-        #   order_submit → order.order_no
-        #   pay_success  → payment_order.pay_no
-        # R9 就是按这个语义分别勾稽的，混用会被断言当场抓出来。
-        cur.execute("""SELECT p.pay_no, o.order_no FROM payment_order p
-                       JOIN `order` o ON o.payment_order_id = p.id
-                       WHERE p.paid_at IS NOT NULL
-                       ORDER BY p.id""")
-        paid = [(r[0], r[1]) for r in cur.fetchall()]
 
         now = datetime.now()
         ev = 0
-        sessions = pay_used = 0
-        pay_broken = 0
+        sessions = checkout_sids = 0
+        picked = []
 
         for i in range(a.sessions):
-            sid = f"S{a.seed}{i:04d}"
+            sid = "SYN%d-%04d" % (a.seed, i)
             member = random.choice([None, 1, 2, 3]) if random.random() < 0.6 else None
             src = random.choice(SOURCES)
             dev = random.choice(DEVICES)
@@ -129,49 +129,40 @@ def cmd_synth(a):
             emit("page_view", "list")
             sessions += 1
 
-            # 跳出：只看一页就走（约 42%）。注意此时会话只有 1 次 page_view，
+            # 跳出：只看一页就走（约 42%）。此时会话只有 1 次 page_view，
             # 这才是"跳出率"的分子。
             if random.random() < 0.42:
                 continue
 
             # ② 浏览若干商品详情（每次浏览 = 一次 page_view + 一次 item_view）
-            picked = random.sample(skus, k=min(random.randint(1, 4), len(skus)))
-            for k, sku in enumerate(picked):
+            picked_sku = random.sample(skus, k=min(random.randint(1, 4), len(skus)))
+            for k, sku in enumerate(picked_sku):
                 emit("page_view", "detail", sku, sec=20 * (k + 1))
                 emit("item_view", "detail", sku, sec=20 * (k + 1) + 3)
             if random.random() >= 0.18:          # 详情→加购 18%
                 continue
 
-            sku = random.choice(picked)
+            sku = random.choice(picked_sku)
             emit("add_cart", "cart", sku, sec=120)
             emit("page_view", "cart", sku, sec=118)
-            emit("checkout", "order", sku, sec=180)
-            emit("page_view", "order", sku, sec=179)
 
-            if random.random() >= 0.55:          # 加购→下单 55%
+            if random.random() >= 0.55:          # 加购→点结算 55%
                 continue
 
-            pay_no = order_no = None
-            if pay_used < len(paid) and random.random() < 0.7:
-                pay_no, order_no = paid[pay_used]
-                pay_used += 1
-            else:
-                pay_broken += 1                   # 没有真实单号可挂，链就断在这
-            emit("order_submit", "order", sku, order_no, sec=240)
-            emit("page_view", "pay", sku, pay_no, sec=239)
-
-            if pay_no and random.random() < 0.8:  # 下单→支付 80%
-                emit("pay_success", "pay", sku, pay_no, sec=300)
-            elif random.random() < 0.3:
-                emit("pay_fail", "pay", sku, pay_no, sec=300,
-                     props={"reason": "余额不足"})
+            emit("checkout", "order", sku, sec=180)
+            emit("page_view", "order", sku, sec=179)
+            checkout_sids += 1
+            if len(picked) < a.pick:
+                picked.append((sid, sku))
 
     c.close()
-    if pay_broken:
-        print(f"⚠ 有 {pay_broken} 个会话走到下单却没有真实支付单可挂（库中已支付单只有 "
-              f"{len(paid)} 个）——这些会话的「支付」环节会断，漏斗末端的样本被截断。")
-    print(f"✔ 合成 {sessions} 个会话、{ev} 条事件；"
-          f"其中 {pay_used} 个会话挂了真实订单号（重放：{'追加' if a.keep else '先清空'}）")
+    print("✔ 合成 %d 个会话（前缀 SYN）、%d 条事件；其中 %d 个走到「结算」但没下单。"
+          % (sessions, ev, checkout_sids))
+    print("  下单/支付两格不在这里造 —— 要让真实业务进漏斗：")
+    for sid, sku in picked:
+        print("  PICK=%s sku=%s" % (sid, sku))
+    print("  用法：python3 scripts/mall.py order --items %s:1 --member 2 --session %s"
+          % (picked[0][1] if picked else 1, picked[0][0] if picked else "SYN0-0000"))
 
 
 def main():
@@ -195,7 +186,8 @@ def main():
     s = sub.add_parser("synth")
     s.add_argument("--sessions", type=int, default=120)
     s.add_argument("--seed", type=int, default=42)
-    s.add_argument("--keep", action="store_true", help="追加而不是先 TRUNCATE（默认清空）")
+    s.add_argument("--keep", action="store_true", help="保留上一轮合成会话（默认只删 SYN%% 前缀）")
+    s.add_argument("--pick", type=int, default=3, help="打印几个「可拿去真实下单」的会话号")
     s.set_defaults(func=cmd_synth)
 
     a = p.parse_args()

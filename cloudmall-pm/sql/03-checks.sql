@@ -625,3 +625,52 @@ SELECT n.verify_result AS `验签结果`, COUNT(*) AS `报文数`,
 FROM pay_notify n
 GROUP BY n.verify_result
 ORDER BY FIELD(n.verify_result,'OK','DUPLICATE','AMOUNT_MISMATCH','BAD_SIGN','EXPIRED');
+
+
+-- ============================================================
+-- M17 · 埋点与业务事件接通（R29–R31）
+-- ============================================================
+
+SELECT '=== R29 业务单必须被埋点覆盖：每张已支付单都要有一条 pay_success ===' AS red_line;
+-- 这是"业务 → 埋点"方向，R9 管的是反方向（事件指向的单据必须存在）。
+-- 两个方向都要守：只守反向，数据干净但漏斗缺格；只守正向，漏斗完整但事件可能是假的。
+-- 典型漏法：支付走的是老接口、回调里没埋点、或者埋点代码在 try 里被吞了。
+SELECT p.pay_no AS `支付单`, p.total_amount AS `金额`, p.paid_at AS `支付时间`,
+       p.status AS `支付单状态`
+FROM payment_order p
+WHERE p.paid_at IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM event_log e
+                  WHERE e.event_type = 'pay_success' AND e.biz_no = p.pay_no);
+
+SELECT '=== R30 漏斗末两格只许业务打点写（event_no 命名约定）===' AS red_line;
+-- "下单/支付"这两格一旦是合成或伪造就废了：漏斗末端会好看，但转化率是编的。
+-- 判据用命名约定（业务打点固定 EV-<类型>-<单号>，合成器用 EV<8位随机>）：
+-- 谁往这两格里塞来路不明的事件，这里立刻红。
+SELECT e.event_no AS `事件号`, e.event_type AS `类型`,
+       e.biz_no AS `业务单号`, e.session_id AS `会话`
+FROM event_log e
+WHERE e.event_type IN ('order_submit', 'pay_success')
+  AND e.event_no NOT LIKE 'EV-%-%';
+
+SELECT '=== R31 同一业务单同一类型只能一条事件（重报不得灌成两倍）===' AS red_line;
+-- 前端重试、页面刷新、双发都会让同一次行为报两遍。
+-- event_no 的唯一索引是代码层的守，这条是数据层的守——两者必须都在。
+SELECT biz_no AS `业务单号`, event_type AS `类型`, COUNT(*) AS `条数`,
+       GROUP_CONCAT(event_no ORDER BY id) AS `事件号`
+FROM event_log
+WHERE biz_no IS NOT NULL
+  AND event_type IN ('order_submit', 'pay_success')
+GROUP BY biz_no, event_type
+HAVING COUNT(*) > 1;
+
+SELECT '=== B19 业务→埋点覆盖率：付了钱的单，有多少留下了事件 ===' AS dashboard;
+SELECT
+  (SELECT COUNT(*) FROM payment_order WHERE paid_at IS NOT NULL)                AS `已支付单`,
+  (SELECT COUNT(DISTINCT biz_no) FROM event_log
+    WHERE event_type = 'pay_success' AND biz_no IS NOT NULL)                    AS `有支付事件`,
+  ROUND(100 * (SELECT COUNT(DISTINCT biz_no) FROM event_log
+                WHERE event_type = 'pay_success' AND biz_no IS NOT NULL)
+        / NULLIF((SELECT COUNT(*) FROM payment_order WHERE paid_at IS NOT NULL), 0), 2) AS `覆盖率%`,
+  (SELECT COUNT(*) FROM event_log WHERE event_type = 'order_submit')             AS `下单事件`,
+  (SELECT COUNT(*) FROM event_log WHERE event_type = 'pay_success')              AS `支付事件`,
+  (SELECT COUNT(*) FROM event_log WHERE session_id LIKE 'SYN%')                  AS `合成会话事件`;

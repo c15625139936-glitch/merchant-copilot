@@ -94,6 +94,9 @@ def cleanup(pay_nos):
 
 
 def main():
+    # 自测造的单最后会被 cleanup 删掉。若业务打点还开着，事件会留下来指向
+    # 不存在的支付单 —— R9（埋点勾稽）会红，而那不是 bug，是自测不该产埋点。
+    os.environ["CM_TRACK"] = "0"
     serve._ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql",
                       "12-cps.sql", "13-reconcile.sql",
                       "14-mch-apply.sql", "15-paygate.sql")

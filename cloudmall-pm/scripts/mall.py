@@ -180,7 +180,42 @@ def cmd_quote(args):
     c.close()
 
 
-def place_order(items, member, points=0, idem=False, request_id=None):
+def _track_biz(event_type, biz_no, session_id=None, member_id=None, sku_id=None,
+               page=None, source=None, props=None):
+    """业务侧打点：**业务动作真的发生了**才写这一条（M17）。
+
+    三条规矩，都是被 M11 的漏斗打回来才定下的：
+      1. 事件号由业务单号派生（EV-PAY-SUCCESS-<pay_no>）→ INSERT IGNORE 天然幂等。
+         重跑一遍 CI 不会把漏斗灌成两倍，这是"可重放"的前提。
+      2. 会话必须由调用方（前端）给；没给就退化成 S-BIZ-<pay_no>。
+         退化会话在漏斗里是孤立的（没有 page_view）—— 这是**刻意的**：
+         让"这条链路没有前端埋点"变成看得见的缺口，而不是假装它完整。
+      3. 埋点不许反向影响交易：异常在这里吞掉、只打印。
+         但吞掉不等于没事——R29 会盯"付了钱却没有 pay_success"的支付单。
+    """
+    if os.getenv("CM_TRACK", "1") == "0":
+        return None
+    event_no = "EV-%s-%s" % (event_type.upper(), biz_no)
+    sess = session_id or ("S-BIZ-" + biz_no)
+    try:
+        c = conn()
+        try:
+            with c.cursor() as cur:
+                cur.execute("""INSERT IGNORE INTO event_log
+                    (event_no, session_id, member_id, event_type, page, sku_id, biz_no, source, device, ts, props)
+                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'pc',NOW(),%s)""",
+                    (event_no, sess, member_id, event_type, page, sku_id, biz_no, source,
+                     json.dumps(props, ensure_ascii=False) if props else None))
+            c.commit()
+        finally:
+            c.close()
+    except Exception as e:
+        print("⚠ 埋点写入失败（不影响交易）：%s %s: %s" % (event_type, biz_no, e))
+    return sess
+
+
+def place_order(items, member, points=0, idem=False, request_id=None,
+                session_id=None, source=None):
     """下单核心：CLI 与 HTTP API 共用，返回 dict（不打印）。
 
     为什么把"算价"和"记账"放在这里而不是 API 层：
@@ -286,6 +321,14 @@ def place_order(items, member, points=0, idem=False, request_id=None):
                            VALUES (%s,%s,%s)""",
                         (request_id, pay_no, json.dumps(out, ensure_ascii=False)))
         c.commit()
+        # 业务打点：放在 commit 之后。写在事务里的话，回滚会留下"指向不存在订单"的
+        # 孤儿事件——R9 会立刻红，而且红得让人以为是埋点写错了。
+        sess = session_id or ("S-BIZ-" + pay_no)
+        first_sku = cart[0]["sku_id"] if cart else None
+        for ono in order_nos:
+            _track_biz("order_submit", ono, session_id=sess, member_id=member,
+                       sku_id=first_sku, page="order", source=source,
+                       props={"pay_no": pay_no, "split": split, "total": str(total)})
         return out
     except SystemExit:
         c.rollback()
@@ -299,7 +342,8 @@ def place_order(items, member, points=0, idem=False, request_id=None):
 
 def cmd_order(args):
     r = place_order(args.items, args.member, args.points,
-                    idem=getattr(args, "idem", False), request_id=getattr(args, "request_id", None))
+                    idem=getattr(args, "idem", False), request_id=getattr(args, "request_id", None),
+                    session_id=getattr(args, "session", None), source=getattr(args, "source", None))
     if r.get("blocked"):
         print(f"⚠ 120 秒内已有同金额未支付单 {r['pay_no']}（{r['total']} 元），判定为重复提交，已拦截新建。")
         print(f"  要继续支付原单：python3 scripts/mall.py pay --pay-no {r['pay_no']}")
@@ -316,11 +360,11 @@ def pay_order(pay_no):
     c = conn()
     try:
         cur = c.cursor()
-        cur.execute("SELECT id,total_amount,status FROM payment_order WHERE pay_no=%s FOR UPDATE", (pay_no,))
+        cur.execute("SELECT id,total_amount,status,member_id FROM payment_order WHERE pay_no=%s FOR UPDATE", (pay_no,))
         p = cur.fetchone()
         if not p or p[2] != "INIT":
             raise SystemExit("支付单不存在或状态不是 INIT")
-        pid, amount = p[0], p[1]
+        pid, amount, member_id = p[0], p[1], p[3]
         cur.execute("UPDATE payment_order SET status='PAID', paid_at=NOW(), wx_transaction_id=%s WHERE id=%s",
                     (no("WX"), pid))
         cur.execute("SELECT id,order_no,merchant_id,promo_amount,pay_amount FROM `order` WHERE payment_order_id=%s", (pid,))
@@ -339,7 +383,27 @@ def pay_order(pay_no):
                            VALUES (%s,%s,%s,%s,'SUBSIDY','PLATFORM','OUT',%s)""",
                         (pay_no + f"-SUB-{mid}", oid, pid, mid, plat_disc))
         c.commit()
-        return {"pay_no": pay_no, "amount": str(amount), "orders": [r[1] for r in rows]}
+        # 业务打点：支付成功。会话优先继承下单事件的会话——这样才能把
+        # "逛 → 加购 → 下单 → 支付"连成一条链；查不到就退化成 S-BIZ。
+        order_nos = [r[1] for r in rows]
+        sess = None
+        try:
+            c2 = conn()
+            try:
+                with c2.cursor() as cur2:
+                    ph = ",".join(["%s"] * len(order_nos))
+                    cur2.execute("SELECT session_id FROM event_log WHERE event_type='order_submit'"
+                                 " AND biz_no IN (" + ph + ") ORDER BY id LIMIT 1", tuple(order_nos))
+                    row = cur2.fetchone()
+                    sess = row[0] if row else None
+            finally:
+                c2.close()
+        except Exception:
+            sess = None
+        _track_biz("pay_success", pay_no, session_id=sess, member_id=member_id,
+                   sku_id=None, page="pay",
+                   props={"amount": str(amount), "orders": len(order_nos)})
+        return {"pay_no": pay_no, "amount": str(amount), "orders": order_nos}
     except SystemExit:
         c.rollback()
         raise
@@ -689,6 +753,9 @@ def main():
     o.add_argument("--member", type=int, default=1)
     o.add_argument("--points", type=int, default=0)
     o.add_argument("--idem", action="store_true", help="跳过 120 秒重复提交拦截")
+    o.add_argument("--session", default=None,
+                   help="前端会话ID：带它才能把这条单接进漏斗（不带则退化成 S-BIZ-<pay_no>）")
+    o.add_argument("--source", default=None, help="来源：direct/search/share/cps_x，归因用")
     o.set_defaults(func=cmd_order)
 
     for name, fn in (("pay", cmd_pay), ("confirm", cmd_confirm)):

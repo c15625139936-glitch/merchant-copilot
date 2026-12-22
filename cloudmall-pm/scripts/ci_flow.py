@@ -9,7 +9,8 @@ CI 里的"造数流程"：把两条业务链路 + 一次部分退款跑一遍，
     ① 品牌版单店：3 个帆布包（207.00，SINGLE 单子订单）
     ② 平台版合单：四件套+茶叶+马克杯（拆 3 单，含平台补贴与积分抵扣）
     ③ 部分退款：对 ① 退 50，验证佣金反向冲回（COMMISSION_REV）
-    ④ 埋点：track.py synth 造 120 个会话（R9/R10 需要事件才有证据）
+    ⓪ 埋点造流：track.py synth 造 120 个"逛"的会话，吐出一个可下单的会话号（M17）
+    ④ 埋点幂等：同一个 event_no 报两次，只应入一条
     ⑤ 看板：mall.py events 真跑 B10–B13（语法解析过 ≠ 能跑）
     ⑥ 负向用例：超额退款必须被前置拦下
     ⑦ 拼团成团：3 人团全员付款 → SUCCESS（R12/R13/R14 的依据）
@@ -58,6 +59,7 @@ def run_track(*args):
     if r.returncode != 0:
         print(r.stderr.strip()[-600:])
         raise SystemExit(f"track.py 失败：{args}")
+    return r.stdout
 
 
 RECON = os.path.join(HERE, "reconcile.py")
@@ -184,8 +186,20 @@ def orders_of(pay_no):
 
 
 def main():
-    # ① 品牌版单店
-    run("order", "--items", "1:3", "--member", "2")
+    # ⓪ 先造"逛"的流量。M17 起 synth 只造落地/详情/加购/结算，**不造下单和支付**：
+    #    订单和支付必须由业务真的发生，否则漏斗末端的转化率就是编的。
+    out = run_track("synth", "--sessions", "120", "--seed", "42", "--pick", "1")
+    sid = ""
+    for line in (out or "").splitlines():
+        if line.strip().startswith("PICK="):
+            sid = line.strip().split()[0].split("=", 1)[1]
+            break
+    if not sid:
+        raise SystemExit("synth 没吐出可下单的会话号（PICK=），漏斗末两格会接不上")
+    print(f"  → 下面用会话 {sid} 做真实下单：漏斗 ①②③ 是合成流量，④⑤ 是真实业务")
+
+    # ① 品牌版单店（带会话：这张单会接进漏斗，而不是孤零零躺在交易表里）
+    run("order", "--items", "1:3", "--member", "2", "--session", sid, "--source", "search")
     pay1 = latest_pay_no()
     run("pay", "--pay-no", pay1)
     for o in orders_of(pay1):
@@ -204,8 +218,12 @@ def main():
     # ③ 部分退款：验证佣金冲回（R6b 双向守）
     run("refund", "--order-no", brand_order, "--amount", "50", "--reason", "尺码不合适")
 
-    # ④ 造埋点数据（R9/R10 需要事件才能被验证；空事件表也能"全绿"，那是假绿）
-    run_track("synth", "--sessions", "120", "--seed", "42")
+    # ④ 埋点幂等：同一个 event_no 报两次，第二次必须被唯一索引挡掉
+    #    （这条链路的意义：前端重试、刷新、双发都不该把漏斗灌成两倍）
+    run_track("report", "--type", "page_view", "--session", sid,
+              "--event-no", "EV-DEMO-DUP-0001", "--source", "search")
+    run_track("report", "--type", "page_view", "--session", sid,
+              "--event-no", "EV-DEMO-DUP-0001", "--source", "search")
 
     # ⑤ 出流量/漏斗看板：sqlglot 只能证明"语法能解析"，
     #    函数/视图能不能真跑只有 MySQL 说了算 → 必须在这里真跑一遍
@@ -245,7 +263,8 @@ def main():
           " + 埋点 120 会话 + 看板 1 轮 + 负向用例 1 个"
           " + 拼团成团 1 个（3 人）+ 超时关团 1 个 + CPS 归因结算冲回 1 轮"
           " + 对账 1 批（四类差异各 1 笔）"
-          " + 进件 1 条链路（含 1 次驳回）+ 支付回调 4 种结果各 1 条")
+          " + 进件 1 条链路（含 1 次驳回）+ 支付回调 4 种结果各 1 条"
+          " + 埋点：120 个合成会话（只逛）+ 1 条真实下单会话 + 1 次幂等重报")
 
 
 if __name__ == "__main__":

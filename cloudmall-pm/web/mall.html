@@ -176,6 +176,7 @@ async function doOrder() {
   const r = await (await fetch(API + "/api/order", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ request_id: lastRequestId, items: itemsSpec(), member: curMember(),
+      session_id: SID, source: SRC,
                            points: Number(document.getElementById("points").value || 0) }),
   })).json();
 

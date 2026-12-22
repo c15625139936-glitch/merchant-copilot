@@ -251,8 +251,11 @@ def api_place_order(b):
     request_id = str(b.get("request_id") or uuid.uuid4())
     # 故意忽略 b 里的任何价格字段——前端改价在这里无效
     # allow_duplicate=True 时跳过"120 秒同金额"启发式拦截（自测用，避免撞上历史未支付单）
+    # session_id / source 来自前端：带上它们，这张单才能接进漏斗（M17）。
+    # 不带也能下单——只是事件会用 S-BIZ-<pay_no> 这个孤立会话，漏斗里接不上。
     r = mall.place_order(items, member, points, request_id=request_id,
-                         idem=bool(b.get("allow_duplicate")))
+                         idem=bool(b.get("allow_duplicate")),
+                         session_id=b.get("session_id"), source=b.get("source"))
     r["request_id"] = request_id
     return r
 

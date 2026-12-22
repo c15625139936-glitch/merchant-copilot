@@ -9,6 +9,8 @@ CI 里的"造数流程"：把两条业务链路 + 一次部分退款跑一遍，
     ① 品牌版单店：3 个帆布包（207.00，SINGLE 单子订单）
     ② 平台版合单：四件套+茶叶+马克杯（拆 3 单，含平台补贴与积分抵扣）
     ③ 部分退款：对 ① 退 50，验证佣金反向冲回（COMMISSION_REV）
+    ④ 埋点：track.py synth 造 120 个会话（R9/R10 需要事件才有证据）
+    ⑤ 看板：mall.py events 真跑 B10–B13（语法解析过 ≠ 能跑）
 
 依赖 mall.py 的 CLI，不重复实现业务逻辑 —— CI 验的就是"这条命令链能不能跑通"。
 """
@@ -39,6 +41,16 @@ def run(*args, expect_fail=False):
         return
     if r.returncode != 0:
         raise SystemExit(f"命令失败：{args}")
+
+
+def run_track(*args):
+    cmd = [sys.executable, os.path.join(HERE, "track.py")] + list(args)
+    print("$ track.py " + " ".join(args))
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print(r.stdout.strip()[-600:])
+    if r.returncode != 0:
+        print(r.stderr.strip()[-600:])
+        raise SystemExit(f"track.py 失败：{args}")
 
 
 def latest_pay_no():
@@ -82,11 +94,19 @@ def main():
     # ③ 部分退款：验证佣金冲回（R6b 双向守）
     run("refund", "--order-no", brand_order, "--amount", "50", "--reason", "尺码不合适")
 
-    # ④ 负向用例：超额退款必须被前置拦下（这条是"断言守不住的部分靠代码守"）
+    # ④ 造埋点数据（R9/R10 需要事件才能被验证；空事件表也能"全绿"，那是假绿）
+    run_track("synth", "--sessions", "120", "--seed", "42")
+
+    # ⑤ 出流量/漏斗看板：sqlglot 只能证明"语法能解析"，
+    #    函数/视图能不能真跑只有 MySQL 说了算 → 必须在这里真跑一遍
+    run("events")
+
+    # ⑥ 负向用例：超额退款必须被前置拦下（这条是"断言守不住的部分靠代码守"）
     run("refund", "--order-no", brand_order, "--amount", "99999", "--reason", "超额测试",
         expect_fail=True)
 
-    print("\n✔ 造数完成：品牌 1 单 + 平台 1 单（拆 3）+ 退款 1 笔 + 负向用例 1 个")
+    print("\n✔ 造数完成：品牌 1 单 + 平台 1 单（拆 3）+ 退款 1 笔"
+          " + 埋点 120 会话 + 看板 1 轮 + 负向用例 1 个")
 
 
 if __name__ == "__main__":

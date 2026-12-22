@@ -590,6 +590,12 @@ def cmd_check(args):
     _run_sql_file("03-checks.sql")
 
 
+def cmd_events(args):
+    """M11：建埋点表 + 出流量/漏斗看板（B10–B13）。"""
+    _run_sql_file("08-events.sql", strict=True)
+    _run_sql_file("09-events-funnel.sql", strict=True)
+
+
 def cmd_demo(args):
     """一键跑通：品牌版（单店）+ 平台版（合单拆单）各一单。"""
     print("\n===== 品牌版：自营店单店下单（不拆单）=====")
@@ -657,6 +663,7 @@ def main():
 
     sub.add_parser("dash").set_defaults(func=cmd_dash)
     sub.add_parser("check").set_defaults(func=cmd_check)
+    sub.add_parser("events").set_defaults(func=cmd_events)
     sub.add_parser("demo").set_defaults(func=cmd_demo)
 
     a = p.parse_args()

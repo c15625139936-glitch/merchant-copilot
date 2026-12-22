@@ -147,6 +147,35 @@ SELECT * FROM (
 ) t
 WHERE t.`已退成功` + t.`处理中` > t.`订单实付` + 0.005;
 
+SELECT '=== R9 埋点勾稽：每条事件带的业务单号必须真实存在（防错报/伪造）===' AS red_line;
+-- 埋点最常见的两种脏：① 前端把订单号写错 ② 测试环境事件混进生产
+-- 判据不是"事件数对不对"，而是"事件指向的单据存不存在"，这条永远可判。
+-- biz_no 语义不同：order_submit → order.order_no；pay_success → payment_order.pay_no。
+-- 支付单只判 paid_at 不为空：部分退款后 status 会变成 PARTIAL_REFUND，但那仍然是真支付。
+SELECT e.id AS `事件ID`, e.event_type AS `类型`, e.biz_no AS `业务单号`,
+       CASE WHEN e.event_type = 'pay_success'
+            THEN (SELECT COUNT(*) FROM payment_order p WHERE p.pay_no = e.biz_no AND p.paid_at IS NOT NULL)
+            ELSE (SELECT COUNT(*) FROM `order` o WHERE o.order_no = e.biz_no)
+       END AS `单据命中数`
+FROM event_log e
+WHERE e.event_type IN ('order_submit', 'pay_success')
+  AND e.biz_no IS NOT NULL
+  AND (CASE WHEN e.event_type = 'pay_success'
+            THEN (SELECT COUNT(*) FROM payment_order p WHERE p.pay_no = e.biz_no AND p.paid_at IS NOT NULL)
+            ELSE (SELECT COUNT(*) FROM `order` o WHERE o.order_no = e.biz_no)
+       END) = 0;
+
+SELECT '=== R10 埋点漏斗完整：有支付事件的会话，必须先有下单事件 ===' AS red_line;
+-- 这条抓"埋点漏报"，不是抓业务错误：
+-- 支付发生了却没有 order_submit，说明那段代码没埋点，漏斗会凭空少一截。
+SELECT e.session_id AS `会话`, e.ts AS `支付时间`,
+       (SELECT COUNT(*) FROM event_log x
+         WHERE x.session_id = e.session_id AND x.event_type = 'order_submit') AS `该会话下单事件数`
+FROM event_log e
+WHERE e.event_type = 'pay_success'
+  AND NOT EXISTS (SELECT 1 FROM event_log x
+                  WHERE x.session_id = e.session_id AND x.event_type = 'order_submit');
+
 -- ============================================================
 -- B. 七张看板（口径写死在这里，避免「同一个词两套算法」）
 -- ============================================================

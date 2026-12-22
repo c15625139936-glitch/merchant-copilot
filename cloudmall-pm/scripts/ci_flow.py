@@ -14,7 +14,8 @@ CI 里的"造数流程"：把两条业务链路 + 一次部分退款跑一遍，
     ⑥ 负向用例：超额退款必须被前置拦下
     ⑦ 拼团成团：3 人团全员付款 → SUCCESS（R12/R13/R14 的依据）
     ⑧ 拼团超时：造一个过期团跑 sweep，验证"占位释放后人数要减回来"
-    ⑨ CPS：归因 → 结算 → 再退款 → 冲回（R15–R18 的依据）"
+    ⑨ CPS：归因 → 结算 → 再退款 → 冲回（R15–R18 的依据）
+    ⑩ 对账：造账单（注入四类差异）→ 比对 → 指派动作（R19–R21 的依据）"
 
 依赖 mall.py 的 CLI，不重复实现业务逻辑 —— CI 验的就是"这条命令链能不能跑通"。
 """
@@ -55,6 +56,20 @@ def run_track(*args):
     if r.returncode != 0:
         print(r.stderr.strip()[-600:])
         raise SystemExit(f"track.py 失败：{args}")
+
+
+RECON = os.path.join(HERE, "reconcile.py")
+
+
+def run_recon(*args):
+    cmd = [sys.executable, RECON] + list(args)
+    print("$ reconcile.py " + " ".join(args))
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print(r.stdout.strip()[-1500:])
+    if r.returncode != 0:
+        print(r.stderr.strip()[-800:])
+        raise SystemExit(f"reconcile.py 失败：{args}")
+    return r.stdout
 
 
 CPS = os.path.join(HERE, "cps.py")
@@ -184,9 +199,14 @@ def main():
     #    整条时间轴一次走完：付款 < 确认收货 < 结算 < 又退款
     run_cps("demo")
 
+    # ⑩ 对账：账单注入了四类差异，再比对 + 指派动作。
+    #    断言 R21 会检查"四类是否齐全"——注入没生效的话，R19/R20 全绿也毫无意义
+    run_recon("demo")
+
     print("\n✔ 造数完成：品牌 1 单 + 平台 1 单（拆 3）+ 退款 1 笔"
           " + 埋点 120 会话 + 看板 1 轮 + 负向用例 1 个"
-          " + 拼团成团 1 个（3 人）+ 超时关团 1 个 + CPS 归因结算冲回 1 轮")
+          " + 拼团成团 1 个（3 人）+ 超时关团 1 个 + CPS 归因结算冲回 1 轮"
+          " + 对账 1 批（四类差异各 1 笔）")
 
 
 if __name__ == "__main__":

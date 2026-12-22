@@ -447,3 +447,65 @@ LEFT JOIN (SELECT order_id, SUM(amount) AS refunded FROM after_sale
            WHERE status <> 'REJECTED' GROUP BY order_id) a ON a.order_id = o.id
 WHERE COALESCE(a.refunded,0) >= o.pay_amount - 0.005
   AND c.status <> 'REVERSED';
+
+
+SELECT '=== R19 差异必须有人认领：每条差异都要有处理动作和时间戳 ===' AS red_line;
+-- 「只比对不处理」是对账模块最常见的死法：每天生成 30 条红字，两周后没人看。
+-- handle_action 默认 NONE，所以这条断言的结构意义是：**数据库层面不允许挂着不管**。
+SELECT d.batch_no AS `批次`, d.diff_type AS `类型`, d.pay_no AS `支付单`,
+       d.diff_amount AS `差额`, d.handle_action AS `动作`, d.status AS `状态`,
+       CASE WHEN d.handle_action='NONE' THEN '未指派处理动作'
+            ELSE '已 HANDLED 但没有处理时间' END AS `问题`
+FROM recon_diff d
+WHERE d.handle_action = 'NONE'
+   OR (d.status = 'HANDLED' AND d.handled_at IS NULL);
+
+SELECT '=== R20a 账单勾稽：单据总额/笔数必须等于明细合计 ===' AS red_line;
+-- 同一份账单"抬头"和"明细"对不上，说明解析或入库有丢行——后面所有差异都是错的。
+SELECT b.batch_no AS `批次`, b.total_amount AS `单据总额`, b.row_count AS `单据笔数`,
+       COALESCE(SUM(r.amount),0) AS `明细合计`, COUNT(r.id) AS `明细笔数`,
+       ROUND(b.total_amount - COALESCE(SUM(r.amount),0), 2) AS `金额差`
+FROM recon_batch b
+LEFT JOIN recon_bill_row r ON r.batch_no = b.batch_no
+GROUP BY b.batch_no, b.total_amount, b.row_count
+HAVING ABS(b.total_amount - COALESCE(SUM(r.amount),0)) > 0.005
+    OR COUNT(r.id) <> b.row_count;
+
+SELECT '=== R20b 差异与标记一致：MATCH 行不得有差异，非 MATCH 行必须有差异 ===' AS red_line;
+-- 抓的是"算出来没落库"和"落库了没标记"：两者都会让看板骗人。
+-- 注意只判"有/无"，不判"几条"——一行可能同时金额不符 + 状态不符，那是两条差异。
+SELECT * FROM (
+  SELECT r.batch_no AS `批次`, r.channel_trade_no AS `渠道流水`, r.match_result AS `标记`,
+         COUNT(d.id) AS `差异条数`,
+         '标了 MATCH 却有差异' AS `问题`
+  FROM recon_bill_row r
+  JOIN recon_diff d ON d.batch_no = r.batch_no AND d.channel_trade_no = r.channel_trade_no
+  WHERE r.match_result = 'MATCH'
+  GROUP BY r.batch_no, r.channel_trade_no, r.match_result
+  UNION ALL
+  SELECT r.batch_no, r.channel_trade_no, r.match_result, 0,
+         '标了差异却没有差异行'
+  FROM recon_bill_row r
+  WHERE r.match_result <> 'MATCH'
+    AND NOT EXISTS (SELECT 1 FROM recon_diff d
+                    WHERE d.batch_no = r.batch_no AND d.channel_trade_no = r.channel_trade_no)
+) x;
+
+SELECT '=== R21 四类差异必须齐全（否则注入没生效，其它断言在放假）===' AS red_line;
+-- 这条是"断言的断言"：证明脚手架真的造出了四类差异。
+-- 一个永远抓不到东西的红线，比没有红线更危险——它会让你以为自己在守。
+SELECT t.need AS `缺失类别`, b.batch_no AS `最近批次`
+FROM (SELECT 'AMOUNT' AS need UNION ALL SELECT 'STATUS' UNION ALL SELECT 'SHORT' UNION ALL SELECT 'LONG') t
+CROSS JOIN (SELECT batch_no FROM recon_batch ORDER BY id DESC LIMIT 1) b
+LEFT JOIN (SELECT DISTINCT diff_type FROM recon_diff
+           WHERE batch_no = (SELECT batch_no FROM recon_batch ORDER BY id DESC LIMIT 1)) d
+       ON d.diff_type = t.need
+WHERE d.diff_type IS NULL;
+
+SELECT '=== B16 对账看板：四类差异与处理动作分布 ===' AS dashboard;
+SELECT d.batch_no AS `批次`, d.diff_type AS `类型`, d.handle_action AS `动作`,
+       COUNT(*) AS `笔数`, ROUND(SUM(d.diff_amount),2) AS `差额合计`
+FROM recon_diff d
+WHERE d.batch_no = (SELECT batch_no FROM recon_batch ORDER BY id DESC LIMIT 1)
+GROUP BY d.batch_no, d.diff_type, d.handle_action
+ORDER BY FIELD(d.diff_type,'AMOUNT','STATUS','SHORT','LONG');

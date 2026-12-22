@@ -331,7 +331,7 @@ def main():
     a = ap.parse_args()
 
     print("· 补表：08-events.sql / 10-idempotency.sql")
-    _ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql")
+    _ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql", "12-cps.sql")
     if not os.path.exists(WEB):
         raise SystemExit(f"页面文件不存在：{WEB}")
 

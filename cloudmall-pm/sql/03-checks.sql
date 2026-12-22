@@ -372,3 +372,72 @@ JOIN group_buy g      ON g.id = i.group_buy_id
 JOIN `order` o        ON o.order_no = m.order_no
 JOIN order_item oi    ON oi.order_id = o.id AND oi.sku_id = g.sku_id
 WHERE oi.unit_price <> g.group_price;
+
+
+SELECT '=== R15 佣金守恒：佣金 = 基数×费率，冲回 = 佣金×退款比例 ===' AS red_line;
+-- 两件事一起守，因为它们是同一个错的两面：
+--   ① 基数错（把运费算进佣金基数）→ 佣金虚高，平台倒贴运费
+--   ② 退款了没冲回 → 佣金给多了，且只在财务对账时才炸
+-- 冲回口径写死为「佣金 × 累计退款 ÷ 商品实付（不含运费）」，容差 0.011（两次四舍五入）。
+-- 分母用商品实付而不是订单实付：佣金基数里没有运费，冲回也不该用运费去摊。
+SELECT * FROM (
+  SELECT c.order_no AS `订单`, c.channel_no AS `渠道`,
+         c.base_amount AS `佣金基数`, c.rate AS `费率`, c.commission_amount AS `实记佣金`,
+         ROUND(c.base_amount * c.rate, 2) AS `应计佣金`,
+         c.reversed_amount AS `实记冲回`,
+         ROUND(c.commission_amount * LEAST(COALESCE(a.refunded,0) / NULLIF(o.pay_amount - o.freight_amount,0), 1), 2) AS `应冲回`,
+         COALESCE(a.refunded,0) AS `已退`, o.pay_amount - o.freight_amount AS `商品实付`
+  FROM cps_order c
+  JOIN `order` o ON o.order_no = c.order_no
+  LEFT JOIN (SELECT order_id, SUM(amount) AS refunded FROM after_sale
+             WHERE status <> 'REJECTED' GROUP BY order_id) a ON a.order_id = o.id
+) t
+WHERE ABS(t.`实记佣金` - t.`应计佣金`) > 0.005
+   OR ABS(t.`实记冲回` - t.`应冲回`) > 0.011;
+
+SELECT '=== R16 归因唯一与完整：一条归因记录必须指向真实订单和真实渠道 ===' AS red_line;
+-- 归因是所有分账的起点：指向不存在的订单 = 给一笔不存在的生意发钱；
+-- 指向不存在的渠道 = 钱无处可打。一单多条由 UNIQUE KEY 挡住，这里查的是"指向对不对"。
+SELECT * FROM (
+  SELECT c.order_no AS `订单`, c.channel_no AS `渠道`, '孤儿归因：订单不存在' AS `问题`
+  FROM cps_order c LEFT JOIN `order` o ON o.order_no = c.order_no
+  WHERE o.id IS NULL
+  UNION ALL
+  SELECT c.order_no, c.channel_no, '孤儿归因：渠道不存在'
+  FROM cps_order c LEFT JOIN cps_channel ch ON ch.channel_no = c.channel_no
+  WHERE ch.id IS NULL
+) x;
+
+SELECT '=== R17 结算单勾稽：结算金额 = 明细快照之和，且笔数对得上 ===' AS red_line;
+-- 结算单是"给推客打款的凭证"。它必须等于明细 settle_amount 之和 —— 而且明细是用
+-- 当时的净额快照的，事后退款不会改写它（改写了就等于偷偷改历史凭证）。
+SELECT s.settle_no AS `结算单`, s.channel_no AS `渠道`,
+       s.amount AS `单据金额`, COALESCE(SUM(c.settle_amount),0) AS `明细合计`,
+       s.order_count AS `单据笔数`, COUNT(c.id) AS `明细笔数`,
+       ROUND(s.amount - COALESCE(SUM(c.settle_amount),0), 2) AS `金额差`
+FROM cps_settle s
+LEFT JOIN cps_order c ON c.settle_no = s.settle_no
+GROUP BY s.settle_no, s.channel_no, s.amount, s.order_count
+HAVING ABS(s.amount - COALESCE(SUM(c.settle_amount),0)) > 0.005
+    OR COUNT(c.id) <> s.order_count;
+
+SELECT '=== R17b 结算流水对账：每张结算单必须有一笔同额 CPS_COMMISSION ===' AS red_line;
+-- 文档说"结算了"但没流水 = 钱没出去，推客端显示已结算 —— 最典型的"状态和钱不一致"。
+SELECT s.settle_no AS `结算单`, s.amount AS `单据金额`,
+       COALESCE(f.amount,0) AS `佣金流水`,
+       CASE WHEN f.id IS NULL THEN '缺流水' ELSE '金额不符' END AS `问题`
+FROM cps_settle s
+LEFT JOIN fund_flow f ON f.biz_no = s.settle_no AND f.action = 'CPS_COMMISSION'
+WHERE f.id IS NULL OR ABS(f.amount - s.amount) > 0.005;
+
+SELECT '=== R18 全退必冲回：整单退完的佣金记录必须是 REVERSED ===' AS red_line;
+-- 钱全退了、佣金还挂着 PENDING/SETTLED —— 这条断言就是"退货冲回"这条业务规则的代码形态。
+SELECT c.order_no AS `订单`, c.status AS `佣金状态`,
+       COALESCE(a.refunded,0) AS `已退`, o.pay_amount AS `订单实付`,
+       c.commission_amount AS `佣金`
+FROM cps_order c
+JOIN `order` o ON o.order_no = c.order_no
+LEFT JOIN (SELECT order_id, SUM(amount) AS refunded FROM after_sale
+           WHERE status <> 'REJECTED' GROUP BY order_id) a ON a.order_id = o.id
+WHERE COALESCE(a.refunded,0) >= o.pay_amount - 0.005
+  AND c.status <> 'REVERSED';

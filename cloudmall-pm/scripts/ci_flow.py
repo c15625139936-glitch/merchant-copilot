@@ -14,6 +14,7 @@ CI 里的"造数流程"：把两条业务链路 + 一次部分退款跑一遍，
     ⑥ 负向用例：超额退款必须被前置拦下
     ⑦ 拼团成团：3 人团全员付款 → SUCCESS（R12/R13/R14 的依据）
     ⑧ 拼团超时：造一个过期团跑 sweep，验证"占位释放后人数要减回来"
+    ⑨ CPS：归因 → 结算 → 再退款 → 冲回（R15–R18 的依据）"
 
 依赖 mall.py 的 CLI，不重复实现业务逻辑 —— CI 验的就是"这条命令链能不能跑通"。
 """
@@ -54,6 +55,20 @@ def run_track(*args):
     if r.returncode != 0:
         print(r.stderr.strip()[-600:])
         raise SystemExit(f"track.py 失败：{args}")
+
+
+CPS = os.path.join(HERE, "cps.py")
+
+
+def run_cps(*args):
+    cmd = [sys.executable, CPS] + list(args)
+    print("$ cps.py " + " ".join(args))
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print(r.stdout.strip()[-1200:])
+    if r.returncode != 0:
+        print(r.stderr.strip()[-800:])
+        raise SystemExit(f"cps.py 失败：{args}")
+    return r.stdout
 
 
 GROUP = os.path.join(HERE, "group.py")
@@ -165,9 +180,13 @@ def main():
     run_group("sweep")
     check_released(expired)
 
+    # ⑨ CPS 分销：归因 → 结算（售后期 0 天，演示用）→ 再退 30 → 冲回差额
+    #    整条时间轴一次走完：付款 < 确认收货 < 结算 < 又退款
+    run_cps("demo")
+
     print("\n✔ 造数完成：品牌 1 单 + 平台 1 单（拆 3）+ 退款 1 笔"
           " + 埋点 120 会话 + 看板 1 轮 + 负向用例 1 个"
-          " + 拼团成团 1 个（3 人）+ 超时关团 1 个")
+          " + 拼团成团 1 个（3 人）+ 超时关团 1 个 + CPS 归因结算冲回 1 轮")
 
 
 if __name__ == "__main__":

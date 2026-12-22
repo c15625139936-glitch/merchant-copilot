@@ -94,7 +94,7 @@ def cleanup(pay_nos):
 
 
 def main():
-    serve._ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql")
+    serve._ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql", "12-cps.sql")
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), serve.Handler)
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()

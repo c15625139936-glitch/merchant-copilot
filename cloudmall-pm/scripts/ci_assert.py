@@ -50,7 +50,53 @@ def header_text(node):
     return None
 
 
+# ============================================================
+# 断言自测：证明断言本身抓得住（不是"没报错"就算过）
+# ============================================================
+SELFTEST = os.path.join(ROOT, "sql", "99-test-r8b.sql")
+
+
+def split_sql(text):
+    """按行尾分号切语句（注释行先剥掉）。测试脚本里没有含分号的字符串，够用。"""
+    body = "\n".join(ln for ln in text.split("\n") if not ln.strip().startswith("--"))
+    return [s.strip() for s in body.split(";") if s.strip()]
+
+
+def run_selftest():
+    raw = io.open(SELFTEST, encoding="utf-8").read()
+    c = pymysql.connect(**DB)
+    cur = c.cursor()
+    verdict, residual = None, None
+    for stmt in split_sql(raw):
+        cur.execute(stmt)
+        if cur.description is None:
+            continue
+        cols = [d[0] for d in cur.description]
+        for row in cur.fetchall():
+            cells = [str(x) for x in row]
+            line = " | ".join(cells)
+            if "SELFTEST=" in line:
+                verdict = line
+            if "残留测试单数" not in cols:
+                print(line)
+            else:
+                residual = int(row[0])
+    c.close()
+
+    print("-" * 72)
+    print(f"自测结论：{verdict}    残留测试单：{residual}")
+    if not verdict or "SELFTEST=PASS" not in verdict:
+        print("✗ 断言自测失败：R8 没有放过 / R8b 没有抓住 —— 说明断言失效，不是数据有问题")
+        sys.exit(1)
+    if residual != 0:
+        print("✗ 回滚不干净，库里有测试残留单")
+        sys.exit(1)
+    print("✓ 断言有效：同一份数据 R8 放过、R8b 抓住，回滚干净")
+
+
 def main():
+    if "--selftest" in sys.argv:
+        return run_selftest()
     raw = io.open(CHECKS, encoding="utf-8").read()
     nodes = [n for n in sqlglot.parse(raw, read="mysql") if n is not None]
 

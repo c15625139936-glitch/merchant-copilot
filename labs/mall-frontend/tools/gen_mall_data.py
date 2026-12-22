@@ -33,7 +33,7 @@ for idx, (cat, base) in enumerate(CATS, start=1):
             "sku_id": "SKU%02d%02d" % (idx, k + 1),
             "spec": ["米白/1.5m", "雾灰/1.8m", "燕麦/2.0m"][k],
             "price": base + k * 50,
-            "stock_total": random.choice([0, 3, 12, 40, 120]),  # 含 0 库存边界
+            "stock_total": (0 if (idx == 4 and k == 0) else random.choice([60, 120, 240])),  # 全国总库存，SKU0401 强制 0 用于边界
         })
     products.append({
         "spu_id": spu, "name": "%s·云栖系列%d" % (cat, idx), "category": cat,
@@ -77,10 +77,27 @@ edge_cases = [
     {"case_id": "E08", "scene": "重复提交订单", "trigger": "连续点击「提交订单」", "expect": "按钮防连击 + 请求幂等键"},
 ]
 
+
+# 三层库存（后端课件 2.2：销售库存 = 可售 + 活动；实物库存；预占/扣减）
+inventory = []
+for st in stores:
+    for p in products:
+        for sk in p["skus"]:
+            physical = sk["stock_total"] // 12 if sk["stock_total"] else 0
+            reserved = 1 if physical >= 3 else 0
+            activity = 2 if (sk["sku_id"].endswith("01") and physical >= 5) else 0
+            inventory.append({
+                "store_id": st["store_id"], "sku_id": sk["sku_id"],
+                "physical": physical, "reserved": reserved, "activity": activity,
+                "available": max(physical - reserved - activity, 0),
+                "sync_mode": "流水加减" if st["biz_type"] == "直营" else "设置库存",
+            })
+
 os.makedirs(OUT, exist_ok=True)
 for name, obj in [("stores", stores), ("products", products), ("decoration_home", decoration),
-                  ("coupons", coupons), ("edge_cases", edge_cases)]:
+                  ("coupons", coupons), ("edge_cases", edge_cases), ("inventory", inventory)]:
     with open(os.path.join(OUT, name + ".json"), "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2)
     print("写入 data/%s.json" % name)
+print("库存记录", len(inventory), "条")
 print("门店", len(stores), "门店｜SPU", len(products), "｜SKU", sum(len(p["skus"]) for p in products))

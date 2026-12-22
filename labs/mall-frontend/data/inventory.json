@@ -1,0 +1,2162 @@
+[
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S01",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S02",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S03",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S04",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S05",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S06",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S07",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S08",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "流水加减"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S09",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S10",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S11",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0101",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0102",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0201",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 2,
+    "available": 7,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0202",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0203",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0301",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0302",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0303",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0401",
+    "physical": 0,
+    "reserved": 0,
+    "activity": 0,
+    "available": 0,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0402",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0501",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0502",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0601",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 2,
+    "available": 17,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0602",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0701",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0702",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0703",
+    "physical": 10,
+    "reserved": 1,
+    "activity": 0,
+    "available": 9,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0801",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 2,
+    "available": 2,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0802",
+    "physical": 20,
+    "reserved": 1,
+    "activity": 0,
+    "available": 19,
+    "sync_mode": "设置库存"
+  },
+  {
+    "store_id": "S12",
+    "sku_id": "SKU0803",
+    "physical": 5,
+    "reserved": 1,
+    "activity": 0,
+    "available": 4,
+    "sync_mode": "设置库存"
+  }
+]

@@ -361,17 +361,23 @@ FROM group_instance i
 WHERE (i.status='SUCCESS' AND i.joined_count < i.need_members)
    OR (i.status='FAILED'  AND i.joined_count >= i.need_members);
 
-SELECT '=== R14 拼团单价一致性：拼团订单的行单价必须等于活动价 ===' AS red_line;
+SELECT '=== R14 拼团单价一致性：拼团订单的行实付必须等于活动价 ===' AS red_line;
 -- 拼团价是靠 promotion(type=GROUP_BUY) 算出来的，不是靠"前端传 59"。
 -- 所以这条断言的真正作用是：证明"活动价确实从库里读、并真的落到订单行上"。
+--
+-- ⚠ 别拿 unit_price 比：unit_price 是**原价快照**（89.00），优惠金额落在
+--   discount_alloc 里，实付 = item_amount − discount_alloc。第一版写成
+--   `oi.unit_price <> g.group_price` → CI 立刻红 4 行，但业务其实是对的：
+--   断言看错了列，不是数据错了。**红的时候先怀疑断言，再怀疑代码。**
 SELECT i.instance_no AS `团号`, g.sku_id AS `SKU`, g.group_price AS `活动价`,
-       oi.unit_price AS `订单行单价`, m.order_no AS `订单`
+       oi.qty AS `件数`, oi.unit_price AS `原价快照`, oi.discount_alloc AS `行优惠`,
+       ROUND(oi.item_amount - oi.discount_alloc, 2) AS `行实付`, m.order_no AS `订单`
 FROM group_member m
 JOIN group_instance i ON i.instance_no = m.instance_no
 JOIN group_buy g      ON g.id = i.group_buy_id
 JOIN `order` o        ON o.order_no = m.order_no
 JOIN order_item oi    ON oi.order_id = o.id AND oi.sku_id = g.sku_id
-WHERE oi.unit_price <> g.group_price;
+WHERE ABS((oi.item_amount - oi.discount_alloc) - g.group_price * oi.qty) > 0.005;
 
 
 SELECT '=== R15 佣金守恒：佣金 = 基数×费率，冲回 = 佣金×退款比例 ===' AS red_line;

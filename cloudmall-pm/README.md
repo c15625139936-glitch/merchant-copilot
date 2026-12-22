@@ -135,6 +135,22 @@ cloudmall-pm/
 
 **一句话**：买家付了 1899.90，商家让利 398.10，平台补贴 165.00，账能对上，一分不差。
 
+### 基线必须由脚本重放（2026-12-22 补）
+
+上面这套数字（7 单 / 2416.00）是**多轮手工操作累积**出来的，不可重放。实测代价：我在页面上手点了一单（79 + 8 运费 = 87），B1 立刻变成 `2495.00 / 1775.70 / 1625.70`，退款率从 8.88% 漂到 8.45%，客单价 844.35 → 887.85。
+
+**这不是 bug，是方法问题**：手工数据永远不可重放，而"上周的数和这周对不上"是数据岗位最常见的投诉。正确做法是让基线由脚本一键生成：
+
+```bash
+mysql -uroot -e "DROP DATABASE IF EXISTS cloudmall; CREATE DATABASE cloudmall CHARACTER SET utf8mb4;"
+python3 scripts/mall.py init
+python3 scripts/ci_flow.py                       # 两条业务链路 + 退款 + 埋点造数 + 看板
+python3 scripts/mall.py check                    # R 段必须全空
+python3 scripts/mall.py events                   # B10–B14
+```
+
+重放出来的数字才是"基线"；手工试页面之后，请重放一次再引用数字。
+
 ---
 
 ## 七、诚实边界（不装）

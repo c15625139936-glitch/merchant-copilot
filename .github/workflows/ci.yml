@@ -1,0 +1,84 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ── 第一层：静态检查（不依赖数据库，30 秒内出结果）────────────────
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 装依赖
+        run: pip install pymysql sqlglot
+
+      - name: Python 语法
+        run: python -m py_compile scripts/mall.py scripts/promo_engine.py scripts/ci_assert.py scripts/ci_flow.py
+
+      - name: 所有 SQL 能按 MySQL 方言解析
+        run: |
+          python - <<'PY'
+          import glob, io, sqlglot
+          total = 0
+          for p in sorted(glob.glob("sql/*.sql")):
+              n = len(sqlglot.parse(io.open(p, encoding="utf-8").read(), read="mysql"))
+              total += n
+              print(f"{p}: {n} 条")
+          print(f"合计 {total} 条")
+          PY
+
+      - name: 促销引擎自测（4 个场景的期望值写死在脚本里）
+        run: python scripts/promo_engine.py
+
+  # ── 第二层：起真 MySQL，跑全链路，断言必须为空 ──────────────────
+  integration:
+    runs-on: ubuntu-latest
+    needs: static
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+          MYSQL_DATABASE: cloudmall
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 装依赖（含 mysql 客户端 —— mall.py 用 CLI 执行 SQL 文件）
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mysql-client
+          pip install pymysql sqlglot
+
+      - name: 建表 + 灌种子
+        run: python scripts/mall.py init
+
+      - name: 跑通两条业务链路 + 一次部分退款
+        run: python scripts/ci_flow.py
+
+      - name: 断言必须全空（R 段有一条命中就失败）
+        run: python scripts/ci_assert.py
+
+      - name: 断言自测（R8 应放过、R8b 应抓住）
+        run: |
+          mysql -h 127.0.0.1 -uroot cloudmall < sql/99-test-r8b.sql | tee /tmp/r8.txt
+          grep -q "307.00" /tmp/r8.txt || { echo "R8b 没抓住那条超额整单售后 → 断言失效"; exit 1; }
+          grep -q "残留测试单数" /tmp/r8.txt || { echo "自测脚本没跑完"; exit 1; }

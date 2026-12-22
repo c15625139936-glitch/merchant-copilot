@@ -98,7 +98,7 @@ def ensure_tables(cur):
     """断言引用的新表先补齐（IF NOT EXISTS DDL，重复跑无害）。"""
     sys.path.insert(0, HERE)
     import mall
-    for name in ("08-events.sql", "10-idempotency.sql"):
+    for name in ("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql"):
         text = io.open(os.path.join(ROOT, "sql", name), encoding="utf-8").read()
         for st in mall._split_sql(text):
             cur.execute(st)

@@ -328,3 +328,47 @@ SELECT r.request_id AS `请求ID`, r.pay_no AS `支付单号`, r.created_at AS `
 FROM order_request r
 LEFT JOIN payment_order p ON p.pay_no = r.pay_no
 WHERE p.id IS NULL;
+
+SELECT '=== R12 拼团人数守恒：joined_count 必须等于"有效占位"人数 ===' AS red_line;
+-- joined_count 是拼团的唯一判据（成不成团、还能不能进人全看它）。它一旦和明细表对不上，
+-- 就会出现两种事故：数比人多（名额白丢、永远成不了团）或人比数多（4 人挤进 3 人团）。
+-- 有效占位 = PENDING（占位未付）+ PAID（已付）。
+SELECT i.instance_no AS `团号`, i.joined_count AS `计数器`,
+       SUM(CASE WHEN m.status IN ('PENDING','PAID') THEN 1 ELSE 0 END) AS `有效占位`,
+       i.need_members AS `成团人数`, i.status AS `团状态`
+FROM group_instance i
+LEFT JOIN group_member m ON m.instance_no = i.instance_no
+GROUP BY i.instance_no, i.joined_count, i.need_members, i.status
+HAVING i.joined_count <> SUM(CASE WHEN m.status IN ('PENDING','PAID') THEN 1 ELSE 0 END);
+
+SELECT '=== R13 成团一致性：SUCCESS 团必须全员已付，FAILED 团不得留已付的人 ===' AS red_line;
+-- 这条是"钱和货"的边界：
+--   SUCCESS 但有人没付 → 成团发货了却收不到钱；
+--   FAILED 但有人付了   → 钱收了团没成，必须退款，留着他就是资金占用。
+SELECT i.instance_no AS `团号`, i.status AS `团状态`, m.member_id AS `会员`,
+       m.status AS `成员状态`, m.order_no AS `订单`, m.pay_no AS `支付单`,
+       CASE WHEN i.status='SUCCESS' THEN '成团团里有未付款成员'
+            ELSE '失败团里有已付款成员（未退款）' END AS `问题`
+FROM group_instance i
+JOIN group_member m ON m.instance_no = i.instance_no
+WHERE (i.status='SUCCESS' AND m.status <> 'PAID')
+   OR (i.status='FAILED'  AND m.status='PAID');
+
+SELECT '=== R13b 成团团人数不得少于门槛，失败团不得"其实已经够了" ===' AS red_line;
+SELECT i.instance_no AS `团号`, i.status AS `团状态`,
+       i.joined_count AS `有效人数`, i.need_members AS `成团人数`
+FROM group_instance i
+WHERE (i.status='SUCCESS' AND i.joined_count < i.need_members)
+   OR (i.status='FAILED'  AND i.joined_count >= i.need_members);
+
+SELECT '=== R14 拼团单价一致性：拼团订单的行单价必须等于活动价 ===' AS red_line;
+-- 拼团价是靠 promotion(type=GROUP_BUY) 算出来的，不是靠"前端传 59"。
+-- 所以这条断言的真正作用是：证明"活动价确实从库里读、并真的落到订单行上"。
+SELECT i.instance_no AS `团号`, g.sku_id AS `SKU`, g.group_price AS `活动价`,
+       oi.unit_price AS `订单行单价`, m.order_no AS `订单`
+FROM group_member m
+JOIN group_instance i ON i.instance_no = m.instance_no
+JOIN group_buy g      ON g.id = i.group_buy_id
+JOIN `order` o        ON o.order_no = m.order_no
+JOIN order_item oi    ON oi.order_id = o.id AND oi.sku_id = g.sku_id
+WHERE oi.unit_price <> g.group_price;

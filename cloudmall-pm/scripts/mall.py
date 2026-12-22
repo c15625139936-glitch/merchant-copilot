@@ -121,7 +121,8 @@ def usable_coupon(cur, mid, threshold_check=None):
 # 子命令
 # ============================================================
 def cmd_init(args):
-    for f in ("01-schema.sql", "02-seed.sql", "08-events.sql", "10-idempotency.sql"):
+    for f in ("01-schema.sql", "02-seed.sql", "08-events.sql",
+              "10-idempotency.sql", "11-groupbuy.sql"):
         _run_sql_file(f, strict=True)
         print(f"✔ {f}")
     print("数据库 cloudmall 就绪")
@@ -632,6 +633,7 @@ def cmd_check(args):
     # 是环境没准备好。所以先幂等地补两张（IF NOT EXISTS，重复跑无害）。
     _run_sql_file("08-events.sql", strict=True)
     _run_sql_file("10-idempotency.sql", strict=True)
+    _run_sql_file("11-groupbuy.sql", strict=True)
     _run_sql_file("03-checks.sql")
 
 

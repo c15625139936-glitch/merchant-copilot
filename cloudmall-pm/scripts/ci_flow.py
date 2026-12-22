@@ -11,6 +11,9 @@ CI 里的"造数流程"：把两条业务链路 + 一次部分退款跑一遍，
     ③ 部分退款：对 ① 退 50，验证佣金反向冲回（COMMISSION_REV）
     ④ 埋点：track.py synth 造 120 个会话（R9/R10 需要事件才有证据）
     ⑤ 看板：mall.py events 真跑 B10–B13（语法解析过 ≠ 能跑）
+    ⑥ 负向用例：超额退款必须被前置拦下
+    ⑦ 拼团成团：3 人团全员付款 → SUCCESS（R12/R13/R14 的依据）
+    ⑧ 拼团超时：造一个过期团跑 sweep，验证"占位释放后人数要减回来"
 
 依赖 mall.py 的 CLI，不重复实现业务逻辑 —— CI 验的就是"这条命令链能不能跑通"。
 """
@@ -51,6 +54,53 @@ def run_track(*args):
     if r.returncode != 0:
         print(r.stderr.strip()[-600:])
         raise SystemExit(f"track.py 失败：{args}")
+
+
+GROUP = os.path.join(HERE, "group.py")
+
+
+def run_group(*args):
+    cmd = [sys.executable, GROUP] + list(args)
+    print("$ group.py " + " ".join(args))
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print(r.stdout.strip()[-800:])
+    if r.returncode != 0:
+        print(r.stderr.strip()[-800:])
+        raise SystemExit(f"group.py 失败：{args}")
+    return r.stdout
+
+
+def open_and_expire():
+    """开一个只有团长占位、没人付款的团，并把过期时间推到过去。"""
+    out = run_group("open", "--sku", "9", "--member", "2")
+    ino = None
+    for line in out.splitlines():
+        if "instance_no" in line:
+            ino = line.split("'instance_no': '")[1].split("'")[0]
+            break
+    if not ino:
+        raise SystemExit("没能从 group.py open 的输出里解析出团号")
+    c = pymysql.connect(**DB)
+    with c.cursor() as cur:
+        cur.execute("""UPDATE group_instance
+                       SET expire_at = DATE_SUB(NOW(), INTERVAL 1 MINUTE)
+                       WHERE instance_no=%s""", (ino,))
+    return ino
+
+
+def check_released(ino):
+    """超时团跑完 sweep 之后：状态 FAILED、占位清 0。"""
+    c = pymysql.connect(**DB)
+    with c.cursor() as cur:
+        cur.execute("""SELECT status, joined_count FROM group_instance
+                       WHERE instance_no=%s""", (ino,))
+        st, joined = cur.fetchone()
+        cur.execute("""SELECT COUNT(*) FROM group_member
+                       WHERE instance_no=%s AND status='PENDING'""", (ino,))
+        pending = cur.fetchone()[0]
+    print(f"  超时团 {ino}：status={st} joined_count={joined} 未付占位={pending}")
+    if st != "FAILED" or joined != 0 or pending != 0:
+        raise SystemExit(f"超时关团没清干净：status={st} joined={joined} pending={pending}")
 
 
 def latest_pay_no():
@@ -105,8 +155,19 @@ def main():
     run("refund", "--order-no", brand_order, "--amount", "99999", "--reason", "超额测试",
         expect_fail=True)
 
+    # ⑦ 拼团成团：3 人团（SKU 9 蜡烛，59 元）全员付款 → SUCCESS
+    #    这条链路会把 R12/R13/R14 从"永远为空的断言"变成"真的在判东西"
+    run_group("demo")
+
+    # ⑧ 拼团超时：开团后一个人都没付，把过期时间改到过去，再跑 sweep
+    #    验证的不是"能关团"，而是"关团时 joined_count 必须减回来"（不减 R12 立刻红）
+    expired = open_and_expire()
+    run_group("sweep")
+    check_released(expired)
+
     print("\n✔ 造数完成：品牌 1 单 + 平台 1 单（拆 3）+ 退款 1 笔"
-          " + 埋点 120 会话 + 看板 1 轮 + 负向用例 1 个")
+          " + 埋点 120 会话 + 看板 1 轮 + 负向用例 1 个"
+          " + 拼团成团 1 个（3 人）+ 超时关团 1 个")
 
 
 if __name__ == "__main__":

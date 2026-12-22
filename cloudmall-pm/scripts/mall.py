@@ -121,18 +121,8 @@ def usable_coupon(cur, mid, threshold_check=None):
 # 子命令
 # ============================================================
 def cmd_init(args):
-    mysql = os.getenv("MYSQL_BIN", "mysql")
     for f in ("01-schema.sql", "02-seed.sql"):
-        p = os.path.join(ROOT, "sql", f)
-        cmd = [mysql, "-h", DB["host"], "-P", str(DB["port"]), "-u", DB["user"]]
-        if DB["password"]:
-            cmd.append(f"-p{DB['password']}")
-        cmd += ["--default-character-set=utf8mb4", "--table"]
-        with open(p, "rb") as fh:
-            res = subprocess.run(cmd, stdin=fh, capture_output=True, text=True)
-        if res.returncode != 0:
-            print(res.stdout, res.stderr)
-            raise SystemExit(f"{f} 执行失败")
+        _run_sql_file(f, strict=True)
         print(f"✔ {f}")
     print("数据库 cloudmall 就绪")
 
@@ -494,19 +484,102 @@ def cmd_cancel(args):
         c.close()
 
 
-def _run_sql_file(name):
+def _split_sql(text):
+    """按顶层分号切语句（跳过引号内分号、-- 行注释、/* */ 块注释）。
+
+    必须逐字符扫描：一行里可能有两三条语句，按行切会漏。
+    """
+    stmts, buf, quote, i, n = [], [], None, 0, len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            buf.append(ch)
+            if ch == "\\" and i + 1 < n:          # 转义字符：连同下一个一起吞
+                buf.append(text[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"', "`"):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "-" and text[i:i + 2] == "--":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and text[i:i + 2] == "/*":
+            j = text.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if ch == ";":
+            st = "".join(buf).strip()
+            if st:
+                stmts.append(st)
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
+
+
+def _run_sql_by_pymysql(name):
+    """mysql 命令行客户端不在时（比如 CI 容器里没装）用 pymysql 顶替。
+
+    语义对齐 `mysql --force`：一条语句失败不中断，继续跑完，最后统一报告。
+    """
+    text = open(os.path.join(ROOT, "sql", name), encoding="utf-8").read()
+    stmts = _split_sql(text)
+    c = conn()
+    errors, ok = [], 0
+    with c.cursor() as cur:
+        for st in stmts:
+            try:
+                cur.execute(st)
+                ok += 1
+            except Exception as e:                      # noqa: BLE001
+                errors.append((st.strip().splitlines()[0][:70], str(e)[:160]))
+    c.commit()
+    c.close()
+    print(f"  (pymysql 执行 {ok}/{len(stmts)} 条成功)")
+    for head, err in errors:
+        print(f"  ✗ {head} → {err}")
+    return errors
+
+
+def _run_sql_file(name, strict=False):
     p = os.path.join(ROOT, "sql", name)
     mysql = os.getenv("MYSQL_BIN", "mysql")
     cmd = [mysql, "-h", DB["host"], "-P", str(DB["port"]), "-u", DB["user"]]
     if DB["password"]:
         cmd.append(f"-p{DB['password']}")
-    # --force：一条语句出错不中断，一次把全部问题暴露出来（排查期用）
-    cmd += ["--default-character-set=utf8mb4", "--table", "--force", DB["database"]]
-    with open(p, "rb") as fh:
-        res = subprocess.run(cmd, stdin=fh, capture_output=True, text=True)
+    # 排查期用 --force（一条出错不中断，一次暴露全部问题）；
+    # 建库（strict）时不加，否则会"错了还继续"，把失败藏起来
+    cmd += ["--default-character-set=utf8mb4", "--table"]
+    if not strict:
+        cmd.append("--force")
+    cmd.append(DB["database"])
+    try:
+        with open(p, "rb") as fh:
+            res = subprocess.run(cmd, stdin=fh, capture_output=True, text=True)
+    except FileNotFoundError:
+        print(f"  (没有 mysql 客户端，改用 pymysql 执行 {name})")
+        errors = _run_sql_by_pymysql(name)
+        if strict and errors:
+            raise SystemExit(f"{name} 有 {len(errors)} 条语句失败")
+        return
     print(res.stdout.strip())
     if res.returncode != 0:
         print(res.stderr)
+        if strict:
+            raise SystemExit(f"{name} 执行失败（mysql 返回 {res.returncode}）")
 
 
 def cmd_dash(args):

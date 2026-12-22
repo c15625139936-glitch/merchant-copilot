@@ -84,6 +84,10 @@ jobs:
       - name: 跑通两条业务链路 + 一次部分退款
         run: python scripts/ci_flow.py
 
+      # M12：起真 HTTP 服务验证「服务端算价 / 下单幂等 / 支付异步」，跑完自己清理数据
+      - name: 前端 API 行为自测
+        run: python scripts/api_selftest.py
+
       - name: 断言必须全空（R 段有一条命中就失败）
         run: python scripts/ci_assert.py
 

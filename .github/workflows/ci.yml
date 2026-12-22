@@ -23,7 +23,8 @@ jobs:
         run: pip install pymysql sqlglot
 
       - name: Python 语法
-        run: python -m py_compile scripts/mall.py scripts/promo_engine.py scripts/ci_assert.py scripts/ci_flow.py
+        # 用通配而不是逐个列名：以后加脚本（如 track.py）不用再改 workflow
+        run: python -m py_compile scripts/*.py
 
       - name: 所有 SQL 能按 MySQL 方言解析
         run: |

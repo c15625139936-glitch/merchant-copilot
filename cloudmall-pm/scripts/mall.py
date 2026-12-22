@@ -64,7 +64,12 @@ def conn():
 
 
 def no(prefix):
-    return prefix + datetime.now().strftime("%y%m%d%H%M%S") + "".join(random.choices(string.digits, k=3))
+    # 时间戳只到秒，同一秒内连开 3 单就会撞号（CI 真的撞过一次：
+    # Duplicate entry 'O...' for key 'uk_order_no'）。3 位随机只有 1000 种，
+    # 3 单同秒就有约 0.3% 概率重码——跑 300 次 CI 必然失败一次。
+    # 改成 6 位随机（百万分之一），唯一索引仍作为最后一道兜底：
+    # 单号可以靠概率生成，但不能靠概率保证唯一。
+    return prefix + datetime.now().strftime("%y%m%d%H%M%S") + "".join(random.choices(string.digits, k=6))
 
 
 # ============================================================

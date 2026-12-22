@@ -64,8 +64,11 @@ jobs:
 
       - name: 装依赖（含 mysql 客户端 —— mall.py 用 CLI 执行 SQL 文件）
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq mysql-client
+          sudo apt-get update -qq || true
+          sudo apt-get install -y -qq mysql-client \
+            || sudo apt-get install -y -qq default-mysql-client \
+            || sudo apt-get install -y -qq mariadb-client
+          mysql --version
           pip install pymysql sqlglot
 
       - name: 建表 + 灌种子
@@ -77,8 +80,12 @@ jobs:
       - name: 断言必须全空（R 段有一条命中就失败）
         run: python scripts/ci_assert.py
 
+      # 自测的判定逻辑放在脚本里（scripts 可随时改），yml 只负责调用
       - name: 断言自测（R8 应放过、R8b 应抓住）
+        run: python scripts/ci_assert.py --selftest
+
+      - name: 失败时把关键输出留下
+        if: failure()
         run: |
-          mysql -h 127.0.0.1 -uroot cloudmall < sql/99-test-r8b.sql | tee /tmp/r8.txt
-          grep -q "307.00" /tmp/r8.txt || { echo "R8b 没抓住那条超额整单售后 → 断言失效"; exit 1; }
-          grep -q "残留测试单数" /tmp/r8.txt || { echo "自测脚本没跑完"; exit 1; }
+          echo "===== mall.py check 原始输出 ====="
+          python scripts/mall.py check || true

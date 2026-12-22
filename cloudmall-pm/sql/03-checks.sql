@@ -509,3 +509,119 @@ FROM recon_diff d
 WHERE d.batch_no = (SELECT batch_no FROM recon_batch ORDER BY id DESC LIMIT 1)
 GROUP BY d.batch_no, d.diff_type, d.handle_action
 ORDER BY FIELD(d.diff_type,'AMOUNT','STATUS','SHORT','LONG');
+
+
+-- ============================================================
+-- M16 上半场 · 商户进件（R22–R24）
+-- ============================================================
+
+SELECT '=== R22 提交之后必需材料不得缺失或过期（进件不许"带病提交"）===' AS red_line;
+-- 为什么这条要站在"提交后"而不是"开户后"：材料缺失在提交那一刻就已经是错的，
+-- 等开户再查，中间几天渠道已经按错材料审了一轮，返工成本完全不一样。
+-- 状态口径：UPLOADED=商家传了，PASS=渠道复核通过；两者都算"有"，MISSING/REJECTED 都不算。
+SELECT a.apply_no AS `申请单`, a.status AS `进件状态`, m.doc_type AS `缺失材料`,
+       m.status AS `材料状态`, m.expire_at AS `有效期`,
+       CASE WHEN m.expire_at IS NOT NULL AND m.expire_at < CURDATE() THEN '材料已过期'
+            ELSE '材料未上传/未通过' END AS `问题`
+FROM mch_apply a
+JOIN mch_material m ON m.apply_no = a.apply_no
+WHERE a.status IN ('SUBMITTED','REVIEWING','SIGNED','OPENED','FROZEN')
+  AND m.required = 1
+  AND (m.status NOT IN ('UPLOADED','PASS')
+       OR (m.expire_at IS NOT NULL AND m.expire_at < CURDATE()));
+
+SELECT '=== R23 状态迁移必须在白名单内（状态机不是注释，是约束）===' AS red_line;
+-- 日志里出现白名单外的迁移，只有两种原因：有人直接 UPDATE 了状态表，
+-- 或者代码里加了一条没登记的新路径。两种都必须当场暴露——否则这张状态机就是装饰。
+SELECT l.apply_no AS `申请单`, l.from_status AS `从`, l.to_status AS `到`,
+       l.operator AS `操作人`, l.created_at AS `时间`
+FROM mch_apply_log l
+LEFT JOIN (
+            SELECT 'NONE' AS f, 'DRAFT' AS t
+  UNION ALL SELECT 'DRAFT','SUBMITTED'
+  UNION ALL SELECT 'SUBMITTED','REVIEWING'
+  UNION ALL SELECT 'REVIEWING','REJECTED'
+  UNION ALL SELECT 'REJECTED','SUBMITTED'
+  UNION ALL SELECT 'REVIEWING','SIGNED'
+  UNION ALL SELECT 'SIGNED','OPENED'
+  UNION ALL SELECT 'OPENED','FROZEN'
+  UNION ALL SELECT 'FROZEN','OPENED'
+) w ON w.f = l.from_status AND w.t = l.to_status
+WHERE w.f IS NULL;
+
+SELECT '=== R24 OPENED 必须真的能收款：有 ENABLE 的渠道商户号 + 商家侧二级商户号回填 ===' AS red_line;
+-- "状态改成 OPENED"和"能收款"是两件事。这条要的是三处同时为真：
+-- 进件 OPENED、channel_mch 有 ENABLE 记录、merchant.wx_sub_mchid 非空。
+-- 任何一处空着，下单时就会报"商户未开通"，而这时人工看后台状态是"已开通"——最难查的一类故障。
+SELECT a.apply_no AS `申请单`, a.merchant_id AS `商家`, a.status AS `进件状态`,
+       COALESCE(cm.status,'无记录') AS `渠道记录`, cm.channel_mch_id AS `渠道商户号`,
+       COALESCE(m.wx_sub_mchid,'NULL') AS `商家二级商户号`,
+       CASE WHEN cm.id IS NULL THEN '没有 channel_mch 记录'
+            WHEN cm.status <> 'ENABLE' THEN '渠道记录不是 ENABLE'
+            ELSE '商家侧二级商户号没回填' END AS `问题`
+FROM mch_apply a
+LEFT JOIN channel_mch cm
+       ON cm.merchant_id = a.merchant_id AND cm.status = 'ENABLE'
+LEFT JOIN merchant m ON m.id = a.merchant_id
+WHERE a.status = 'OPENED'
+  AND (cm.id IS NULL OR cm.status <> 'ENABLE'
+       OR m.wx_sub_mchid IS NULL OR m.wx_sub_mchid = '');
+
+SELECT '=== B17 进件看板：每个申请卡在哪一步、缺什么 ===' AS dashboard;
+SELECT a.apply_no AS `申请单`, a.merchant_id AS `商家`, a.status AS `状态`,
+       a.reject_code AS `驳回码`,
+       SUM(CASE WHEN m.required=1 AND m.status NOT IN ('UPLOADED','PASS') THEN 1 ELSE 0 END) AS `缺必需材料`,
+       COUNT(m.id) AS `材料项`,
+       a.created_at AS `建单时间`, a.opened_at AS `开通时间`
+FROM mch_apply a
+LEFT JOIN mch_material m ON m.apply_no = a.apply_no
+GROUP BY a.apply_no, a.merchant_id, a.status, a.reject_code, a.created_at, a.opened_at
+ORDER BY a.id DESC;
+
+
+-- ============================================================
+-- M16 下半场 · 支付回调协议（R25–R28）
+-- ============================================================
+
+SELECT '=== R25 同一支付单只允许一条"验签通过且已入账"的通知 ===' AS red_line;
+-- 渠道重发通知是常态（超时重试、多机房各发一次）。幂等失效的典型症状就是这里出现 2 条，
+-- 而金额看板会跟着翻倍——所以这条盯的是"钱被算了两遍"的源头。
+SELECT n.pay_no AS `支付单`, COUNT(*) AS `入账通知条数`,
+       GROUP_CONCAT(n.notify_no ORDER BY n.id) AS `报文号`
+FROM pay_notify n
+WHERE n.verify_result = 'OK' AND n.handled = 1
+GROUP BY n.pay_no
+HAVING COUNT(*) > 1;
+
+SELECT '=== R26 没验过的通知一律不许入账（BAD_SIGN/EXPIRED/AMOUNT_MISMATCH/DUPLICATE）===' AS red_line;
+-- "验签失败也先把单置成已付，反正用户说付了" —— 这是支付模块最贵的一行代码。
+SELECT n.notify_no AS `报文号`, n.pay_no AS `支付单`, n.verify_result AS `验签结果`,
+       n.handled AS `已入账`, n.amount AS `报文金额`, n.note AS `说明`
+FROM pay_notify n
+WHERE n.verify_result <> 'OK' AND n.handled = 1;
+
+SELECT '=== R27 入账金额必须等于订单金额（签名只证来源，不证金额）===' AS red_line;
+-- 这是本模块最容易被跳过的一步：验签通过就入账。渠道自己算错、或者有人拿旧报文重签，
+-- 签名全都是"真的"，唯一能拦住的是本地金额核对。
+SELECT n.pay_no AS `支付单`, n.amount AS `报文金额`, p.total_amount AS `订单金额`,
+       ROUND(n.amount - p.total_amount, 2) AS `差额`, n.notify_no AS `报文号`
+FROM pay_notify n
+JOIN payment_order p ON p.pay_no = n.pay_no
+WHERE n.verify_result = 'OK' AND n.handled = 1
+  AND ABS(n.amount - p.total_amount) > 0.005;
+
+SELECT '=== R28 验签通过却没入账：报文说 OK，支付单还是 INIT ===' AS red_line;
+-- 抓"静默丢单"：回调处理到一半抛异常、或者入账后回写失败。
+-- 用户已经付了钱，后台显示待支付，客服只能手工补单——线上最典型的一类资损投诉。
+SELECT n.pay_no AS `支付单`, n.notify_no AS `报文号`, n.amount AS `报文金额`,
+       p.status AS `支付单状态`, n.received_at AS `收报文时间`
+FROM pay_notify n
+JOIN payment_order p ON p.pay_no = n.pay_no
+WHERE n.verify_result = 'OK' AND n.handled = 1 AND p.status = 'INIT';
+
+SELECT '=== B18 支付回调看板：四种结果各多少条、真入账几条 ===' AS dashboard;
+SELECT n.verify_result AS `验签结果`, COUNT(*) AS `报文数`,
+       SUM(n.handled) AS `入账数`, ROUND(SUM(n.amount),2) AS `报文金额合计`
+FROM pay_notify n
+GROUP BY n.verify_result
+ORDER BY FIELD(n.verify_result,'OK','DUPLICATE','AMOUNT_MISMATCH','BAD_SIGN','EXPIRED');

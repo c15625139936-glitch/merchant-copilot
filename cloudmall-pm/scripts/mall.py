@@ -123,7 +123,8 @@ def usable_coupon(cur, mid, threshold_check=None):
 def cmd_init(args):
     for f in ("01-schema.sql", "02-seed.sql", "08-events.sql",
               "10-idempotency.sql", "11-groupbuy.sql",
-              "12-cps.sql", "13-reconcile.sql"):
+              "12-cps.sql", "13-reconcile.sql",
+              "14-mch-apply.sql", "15-paygate.sql"):
         _run_sql_file(f, strict=True)
         print(f"✔ {f}")
     print("数据库 cloudmall 就绪")
@@ -637,6 +638,8 @@ def cmd_check(args):
     _run_sql_file("11-groupbuy.sql", strict=True)
     _run_sql_file("12-cps.sql", strict=True)
     _run_sql_file("13-reconcile.sql", strict=True)
+    _run_sql_file("14-mch-apply.sql", strict=True)
+    _run_sql_file("15-paygate.sql", strict=True)
     _run_sql_file("03-checks.sql")
 
 

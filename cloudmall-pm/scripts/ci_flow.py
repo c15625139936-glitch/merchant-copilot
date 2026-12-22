@@ -15,7 +15,9 @@ CI 里的"造数流程"：把两条业务链路 + 一次部分退款跑一遍，
     ⑦ 拼团成团：3 人团全员付款 → SUCCESS（R12/R13/R14 的依据）
     ⑧ 拼团超时：造一个过期团跑 sweep，验证"占位释放后人数要减回来"
     ⑨ CPS：归因 → 结算 → 再退款 → 冲回（R15–R18 的依据）
-    ⑩ 对账：造账单（注入四类差异）→ 比对 → 指派动作（R19–R21 的依据）"
+    ⑩ 对账：造账单（注入四类差异）→ 比对 → 指派动作（R19–R21 的依据）
+    ⑪ 进件：缺材料被拦 → 补齐提交 → 驳回重提 → 签约开通（R22–R24 的依据）
+    ⑫ 支付协议：正常/伪造/金额不符/重放四种通知各打一次（R25–R28 的依据）"
 
 依赖 mall.py 的 CLI，不重复实现业务逻辑 —— CI 验的就是"这条命令链能不能跑通"。
 """
@@ -83,6 +85,34 @@ def run_cps(*args):
     if r.returncode != 0:
         print(r.stderr.strip()[-800:])
         raise SystemExit(f"cps.py 失败：{args}")
+    return r.stdout
+
+
+MCH = os.path.join(HERE, "mch.py")
+
+
+def run_mch(*args):
+    cmd = [sys.executable, MCH] + list(args)
+    print("$ mch.py " + " ".join(args))
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print(r.stdout.strip()[-1500:])
+    if r.returncode != 0:
+        print(r.stderr.strip()[-800:])
+        raise SystemExit(f"mch.py 失败：{args}")
+    return r.stdout
+
+
+PAYGATE = os.path.join(HERE, "paygate.py")
+
+
+def run_paygate(*args):
+    cmd = [sys.executable, PAYGATE] + list(args)
+    print("$ paygate.py " + " ".join(args))
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print(r.stdout.strip()[-1500:])
+    if r.returncode != 0:
+        print(r.stderr.strip()[-800:])
+        raise SystemExit(f"paygate.py 失败：{args}")
     return r.stdout
 
 
@@ -203,10 +233,19 @@ def main():
     #    断言 R21 会检查"四类是否齐全"——注入没生效的话，R19/R20 全绿也毫无意义
     run_recon("demo")
 
+    # ⑪ 进件：全流程走一遍（含"材料不齐被拦"和"驳回重提"两条负向路径）。
+    #    这条链路里每一次状态变化都会写 mch_apply_log，R23 才有东西可判
+    run_mch("demo")
+
+    # ⑫ 支付协议：四种回调各打一次，只有第一种真的入账。
+    #    R26 判"没验过的没入账"，R27 判"入账金额对得上"，R28 判"没有验过却不入账的"
+    run_paygate("demo")
+
     print("\n✔ 造数完成：品牌 1 单 + 平台 1 单（拆 3）+ 退款 1 笔"
           " + 埋点 120 会话 + 看板 1 轮 + 负向用例 1 个"
           " + 拼团成团 1 个（3 人）+ 超时关团 1 个 + CPS 归因结算冲回 1 轮"
-          " + 对账 1 批（四类差异各 1 笔）")
+          " + 对账 1 批（四类差异各 1 笔）"
+          " + 进件 1 条链路（含 1 次驳回）+ 支付回调 4 种结果各 1 条")
 
 
 if __name__ == "__main__":

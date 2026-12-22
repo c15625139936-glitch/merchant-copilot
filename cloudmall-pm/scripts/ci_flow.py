@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+cloudmall-pm / scripts/ci_flow.py
+CI 里的"造数流程"：把两条业务链路 + 一次部分退款跑一遍，
+让 03-checks.sql 里的断言有真实数据可判（空库跑断言 = 全绿但什么都没证明）。
+
+链路：
+    ① 品牌版单店：3 个帆布包（207.00，SINGLE 单子订单）
+    ② 平台版合单：四件套+茶叶+马克杯（拆 3 单，含平台补贴与积分抵扣）
+    ③ 部分退款：对 ① 退 50，验证佣金反向冲回（COMMISSION_REV）
+
+依赖 mall.py 的 CLI，不重复实现业务逻辑 —— CI 验的就是"这条命令链能不能跑通"。
+"""
+import os
+import subprocess
+import sys
+
+import pymysql
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+MALL = os.path.join(HERE, "mall.py")
+
+DB = dict(host=os.getenv("CM_HOST", "127.0.0.1"), port=int(os.getenv("CM_PORT", "3306")),
+          user=os.getenv("CM_USER", "root"), password=os.getenv("CM_PASS", ""),
+          database=os.getenv("CM_DB", "cloudmall"), charset="utf8mb4", autocommit=True)
+
+
+def run(*args, expect_fail=False):
+    cmd = [sys.executable, MALL] + list(args)
+    print("$ mall.py " + " ".join(args))
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    print(r.stdout.strip()[-800:])
+    if r.stderr.strip():
+        print(r.stderr.strip()[-800:])
+    if expect_fail:
+        if r.returncode == 0:
+            raise SystemExit(f"这条命令本该失败却成功了：{args}")
+        return
+    if r.returncode != 0:
+        raise SystemExit(f"命令失败：{args}")
+
+
+def latest_pay_no():
+    c = pymysql.connect(**DB)
+    with c.cursor() as cur:
+        cur.execute("SELECT pay_no FROM payment_order ORDER BY id DESC LIMIT 1")
+        v = cur.fetchone()[0]
+    c.close()
+    return v
+
+
+def orders_of(pay_no):
+    c = pymysql.connect(**DB)
+    with c.cursor() as cur:
+        cur.execute("""SELECT order_no FROM `order`
+                       WHERE payment_order_id=(SELECT id FROM payment_order WHERE pay_no=%s)
+                       ORDER BY id""", (pay_no,))
+        v = [r[0] for r in cur.fetchall()]
+    c.close()
+    return v
+
+
+def main():
+    # ① 品牌版单店
+    run("order", "--items", "1:3", "--member", "2")
+    pay1 = latest_pay_no()
+    run("pay", "--pay-no", pay1)
+    for o in orders_of(pay1):
+        run("ship", "--order-no", o, "--express", "顺丰", "--no", "SF0001")
+        run("confirm", "--order-no", o)
+    brand_order = orders_of(pay1)[0]
+
+    # ② 平台版合单（三家）
+    run("order", "--items", "8:1,5:2,3:1", "--member", "1", "--points", "500")
+    pay2 = latest_pay_no()
+    run("pay", "--pay-no", pay2)
+    for o in orders_of(pay2):
+        run("ship", "--order-no", o, "--express", "中通", "--no", "ZT0002")
+        run("confirm", "--order-no", o)
+
+    # ③ 部分退款：验证佣金冲回（R6b 双向守）
+    run("refund", "--order-no", brand_order, "--amount", "50", "--reason", "尺码不合适")
+
+    # ④ 负向用例：超额退款必须被前置拦下（这条是"断言守不住的部分靠代码守"）
+    run("refund", "--order-no", brand_order, "--amount", "99999", "--reason", "超额测试",
+        expect_fail=True)
+
+    print("\n✔ 造数完成：品牌 1 单 + 平台 1 单（拆 3）+ 退款 1 笔 + 负向用例 1 个")
+
+
+if __name__ == "__main__":
+    main()

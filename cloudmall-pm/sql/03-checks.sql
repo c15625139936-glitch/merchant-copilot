@@ -321,3 +321,10 @@ SELECT * FROM (
     AND p.type IN ('FLASH_SALE','GROUP_BUY')
 ) x ORDER BY `促销ID`;
 
+SELECT '=== R11 幂等凭证对账：order_request 指向的支付单必须真实存在 ===' AS red_line;
+-- 幂等表是"我已经给你创建过这张单了"的承诺。承诺指向不存在的支付单 = 用户看到成功、
+-- 系统里没有单 —— 典型事故形态：幂等记录先写、事务后失败（或清理脚本删了单据没删凭证）。
+SELECT r.request_id AS `请求ID`, r.pay_no AS `支付单号`, r.created_at AS `凭证时间`
+FROM order_request r
+LEFT JOIN payment_order p ON p.pay_no = r.pay_no
+WHERE p.id IS NULL;

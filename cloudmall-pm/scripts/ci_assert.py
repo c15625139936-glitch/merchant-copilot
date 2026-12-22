@@ -94,6 +94,16 @@ def run_selftest():
     print("✓ 断言有效：同一份数据 R8 放过、R8b 抓住，回滚干净")
 
 
+def ensure_tables(cur):
+    """断言引用的新表先补齐（IF NOT EXISTS DDL，重复跑无害）。"""
+    sys.path.insert(0, HERE)
+    import mall
+    for name in ("08-events.sql", "10-idempotency.sql"):
+        text = io.open(os.path.join(ROOT, "sql", name), encoding="utf-8").read()
+        for st in mall._split_sql(text):
+            cur.execute(st)
+
+
 def main():
     if "--selftest" in sys.argv:
         return run_selftest()
@@ -102,6 +112,7 @@ def main():
 
     c = pymysql.connect(**DB)
     cur = c.cursor()
+    ensure_tables(cur)
 
     header, fails, judged = None, [], 0
     for n in nodes:

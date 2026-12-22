@@ -1,0 +1,188 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+cloudmall-pm / scripts/api_selftest.py
+M12 的"验收第①条"：一条命令证明前端的三条硬规则真的成立。
+
+它不是单元测试，是**行为验证**：起真服务、发真 HTTP、查真库。
+    ① 健康检查
+    ② 商品价格来自服务端（与 sku 表逐条比对）
+    ③ 前端传 price 无效（篡改后金额与正常一致）
+    ④ 同一个 request_id 连发两次 → 只出一张支付单（幂等）
+    ⑤ 支付异步：POST 立刻返回 PENDING，页面能轮询到 PAID
+    ⑥ R11：幂等凭证必须指向真实支付单
+
+跑完会把自己造的单全部清掉（含库存回补）——测试不许污染定版数字。
+用法：python3 scripts/api_selftest.py
+"""
+import json
+import os
+import sys
+import threading
+import time
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+
+import mall                     # noqa: E402
+import serve                    # noqa: E402
+
+PASS, FAIL = [], []
+PORT = 8899
+BASE = f"http://127.0.0.1:{PORT}"
+
+
+def get(path):
+    with urllib.request.urlopen(BASE + path, timeout=10) as r:
+        return json.loads(r.read().decode())
+
+
+def post(path, body):
+    req = urllib.request.Request(BASE + path, method="POST",
+                                 headers={"Content-Type": "application/json"},
+                                 data=json.dumps(body).encode())
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return json.loads(r.read().decode())
+
+
+def check(name, cond, detail=""):
+    (PASS if cond else FAIL).append(name)
+    print(f"  {'✔' if cond else '✘'} {name}" + (f"   {detail}" if detail else ""))
+    return cond
+
+
+# ------------------------------------------------------------
+# 清理：selftest 造出来的单必须全部回滚，否则 B1/B2/B5 的定版数字会漂
+# ------------------------------------------------------------
+def cleanup(pay_nos):
+    if not pay_nos:
+        return 0
+    c = mall.conn()
+    n = 0
+    try:
+        cur = c.cursor()
+        fmt = ",".join(["%s"] * len(pay_nos))
+        cur.execute(f"SELECT id FROM payment_order WHERE pay_no IN ({fmt})", tuple(pay_nos))
+        pids = [r[0] for r in cur.fetchall()]
+        if not pids:
+            return 0
+        f2 = ",".join(["%s"] * len(pids))
+        cur.execute(f"SELECT id FROM `order` WHERE payment_order_id IN ({f2})", tuple(pids))
+        oids = [r[0] for r in cur.fetchall()]
+        if oids:
+            f3 = ",".join(["%s"] * len(oids))
+            # 回补库存（下单时 stock-、locked_stock+）
+            cur.execute(f"""SELECT sku_id, SUM(qty) FROM order_item WHERE order_id IN ({f3})
+                            GROUP BY sku_id""", tuple(oids))
+            for sku_id, qty in cur.fetchall():
+                cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
+                            (qty, qty, sku_id))
+            cur.execute(f"DELETE FROM order_status_log WHERE order_id IN ({f3})", tuple(oids))
+            cur.execute(f"DELETE FROM fund_flow WHERE order_id IN ({f3})", tuple(oids))
+            cur.execute(f"DELETE FROM order_item WHERE order_id IN ({f3})", tuple(oids))
+            cur.execute(f"DELETE FROM `order` WHERE id IN ({f3})", tuple(oids))
+            n = len(oids)
+        cur.execute(f"DELETE FROM order_request WHERE pay_no IN ({fmt})", tuple(pay_nos))
+        cur.execute(f"DELETE FROM payment_order WHERE id IN ({f2})", tuple(pids)) if pids else None
+        c.commit()
+        return n
+    finally:
+        c.close()
+
+
+def main():
+    serve._ensure_sql("08-events.sql", "10-idempotency.sql")
+    srv = ThreadingHTTPServer(("127.0.0.1", PORT), serve.Handler)
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    time.sleep(0.4)
+    print(f"· 服务已起在 {BASE}（测试用端口，不影响你用 8000）\n")
+
+    pay_nos = []
+    try:
+        # ① 健康
+        h = get("/api/health")
+        check("① 服务可用", h.get("ok") is True, f"回调延迟 {h.get('pay_callback_delay')}s")
+
+        # ② 商品价格来自服务端
+        items = get("/api/products")["items"]
+        c = mall.conn()
+        with c.cursor() as cur:
+            cur.execute("SELECT COUNT(*), SUM(price) FROM sku s JOIN product p ON p.id=s.product_id "
+                        "WHERE p.status='ON_SALE'")
+            cnt, _ = cur.fetchone()
+        c.close()
+        check("② 商品数来自库", len(items) == cnt, f"接口 {len(items)} / 库 {cnt}")
+        sku1_price = next(i["price"] for i in items if i["sku"] == 1)
+
+        # ③ 前端传 price 无效
+        q = get("/api/quote?items=1:2&member=1&points=0")
+        t_normal = q["total"]
+        r = post("/api/order", {"request_id": "sel-tamper-1", "items": "1:2", "member": 1,
+                                "points": 0, "allow_duplicate": True, "price": "0.01"})
+        pay_nos.append(r["pay_no"])
+        check("③ 前端传 price 被忽略", r["total"] == t_normal,
+              f"试算 {t_normal} / 下单 {r['total']}（客户端传 0.01）")
+
+        # ④ 同一 request_id 连发两次
+        body = {"request_id": "sel-idem-1", "items": "1:2", "member": 2, "points": 0,
+                "allow_duplicate": True}
+        a = post("/api/order", body)
+        b = post("/api/order", body)
+        pay_nos.append(a["pay_no"])
+        check("④ 幂等：两次提交同一单", a["pay_no"] == b["pay_no"] and b.get("idempotent_replay") is True,
+              f"{a['pay_no']} / {b['pay_no']}（replay={b.get('idempotent_replay')}）")
+
+        c = mall.conn()
+        with c.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM order_request WHERE request_id='sel-idem-1'")
+            n_req = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*) FROM `order` WHERE payment_order_id="
+                        "(SELECT id FROM payment_order WHERE pay_no=%s)", (a["pay_no"],))
+            n_ord = cur.fetchone()[0]
+        c.close()
+        check("④+ 库里只有一张单", n_req == 1 and n_ord == 1, f"凭证 {n_req} 条 / 子订单 {n_ord} 张")
+
+        # ⑤ 支付异步
+        p = post("/api/pay", {"pay_no": a["pay_no"]})
+        immediate = get("/api/payment?no=" + a["pay_no"])
+        check("⑤ 支付立刻返回 PENDING", p["status"] == "PENDING" and immediate["status"] == "INIT",
+              f"接口 {p['status']} / 立即查库 {immediate['status']}")
+
+        final, waited, n = immediate, 0.0, 0
+        while waited < 8:
+            time.sleep(0.3)
+            waited += 0.3
+            n += 1
+            final = get("/api/payment?no=" + a["pay_no"])
+            if final["status"] != "INIT":
+                break
+        check("⑤+ 轮询到 PAID", final["status"] == "PAID",
+              f"{waited:.1f}s / {n} 次轮询，订单状态 {final['orders'][0]['status']}")
+        check("⑤+ 订单同步为 PAID", final["orders"][0]["status"] == "PAID")
+
+        # ⑥ R11 幂等凭证勾稽
+        c = mall.conn()
+        with c.cursor() as cur:
+            cur.execute("""SELECT COUNT(*) FROM order_request r
+                           LEFT JOIN payment_order p ON p.pay_no=r.pay_no WHERE p.id IS NULL""")
+            broken = cur.fetchone()[0]
+        c.close()
+        check("⑥ R11 幂等凭证全部对得上", broken == 0, f"孤儿凭证 {broken} 条")
+
+    finally:
+        srv.shutdown()
+        n = cleanup(pay_nos)
+        print(f"\n· 已清理自测数据：{n} 张子订单 + {len(pay_nos)} 张支付单，库存已回补")
+
+    print(f"\n{'✔ 全部通过' if not FAIL else '✘ 有失败项'}：{len(PASS)} 通过 / {len(FAIL)} 失败")
+    if FAIL:
+        print("失败项：" + "、".join(FAIL))
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

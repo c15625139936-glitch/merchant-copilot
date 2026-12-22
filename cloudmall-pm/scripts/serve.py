@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+cloudmall-pm / scripts/serve.py
+M12 前端：一个极小的 JSON API + 单文件页面（纯标准库，无框架、无依赖）。
+
+三条硬规则（这一轮全部围绕它们）：
+  1. 金额只由服务端算 —— 前端传什么都只认商品和数量，价格从库里读。
+  2. 下单幂等 —— 客户端带 request_id，服务端用 order_request 唯一索引做 CAS。
+  3. 支付是异步的 —— POST /api/pay 立刻返回 PENDING，后台线程 1.5 秒后才置为 PAID
+     （模拟渠道回调）；页面必须轮询，不能假设"点完就成功"。
+
+用法：
+    python3 scripts/serve.py                 # http://127.0.0.1:8000
+    python3 scripts/serve.py --port 8899
+"""
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+import uuid
+from datetime import datetime
+from decimal import Decimal
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse, parse_qs
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+
+import mall      # noqa: E402
+import track     # noqa: E402
+
+WEB = os.path.join(ROOT, "web", "mall.html")
+
+# 支付"回调"的模拟延迟：故意留 1.5 秒，让"页面必须轮询"这件事变成可感知的事实
+PAY_CALLBACK_DELAY = 1.5
+
+
+# ============================================================
+# 工具
+# ============================================================
+def _json_default(o):
+    if isinstance(o, Decimal):
+        return str(o)
+    if isinstance(o, datetime):
+        return o.strftime("%Y-%m-%d %H:%M:%S")
+    raise TypeError(f"不可序列化：{type(o)}")
+
+
+def _ensure_sql(*names):
+    """启动时把 M11/M12 新增的表补上（幂等 DDL，重复跑无害）。"""
+    c = mall.conn()
+    try:
+        with c.cursor() as cur:
+            for name in names:
+                text = open(os.path.join(ROOT, "sql", name), encoding="utf-8").read()
+                for st in mall._split_sql(text):
+                    cur.execute(st)
+        c.commit()
+    finally:
+        c.close()
+
+
+def _row_status(c, order_no):
+    cur = c.cursor()
+    cur.execute("""SELECT o.order_no, o.status, o.pay_amount, o.goods_amount, o.freight_amount,
+                          o.promo_amount, o.points_amount, o.split_type, o.merchant_id,
+                          p.pay_no, p.status
+                   FROM `order` o LEFT JOIN payment_order p ON p.id = o.payment_order_id
+                   WHERE o.order_no=%s""", (order_no,))
+    r = cur.fetchone()
+    if not r:
+        return None
+    cur.execute("""SELECT sku_id, qty, unit_price, pay_amount FROM order_item WHERE order_id=
+                   (SELECT id FROM `order` WHERE order_no=%s)""", (order_no,))
+    items = [{"sku": x[0], "qty": x[1], "unit_price": str(x[2]), "pay": str(x[3])} for x in cur.fetchall()]
+    cur.execute("""SELECT from_status, to_status, operator, reason, created_at
+                   FROM order_status_log WHERE order_id=(SELECT id FROM `order` WHERE order_no=%s)
+                   ORDER BY id""", (order_no,))
+    logs = [{"from": x[0], "to": x[1], "by": x[2], "reason": x[3],
+             "at": x[4].strftime("%H:%M:%S") if x[4] else None} for x in cur.fetchall()]
+    return {"order_no": r[0], "status": r[1], "pay_amount": str(r[2]),
+            "goods_amount": str(r[3]), "freight_amount": str(r[4]),
+            "promo_amount": str(r[5]), "points_amount": str(r[6]),
+            "split_type": r[7], "merchant_id": r[8],
+            "pay_no": r[9], "pay_status": r[10], "items": items, "logs": logs}
+
+
+def quote_full(items_spec, member, points=0):
+    """结算页口径：与 place_order 完全同一套算法（这是"展示价 = 成单价"的前提）。"""
+    c = mall.conn()
+    try:
+        cur = c.cursor()
+        cart = mall.load_cart(cur, items_spec)
+        promos = mall.load_promos(cur)
+        m = mall.member_state(cur, member)
+        if not m:
+            raise ValueError(f"会员 {member} 不存在")
+        cp = mall.usable_coupon(cur, member)
+        r = mall.quote(cart, promos, coupon=cp, points_available=m[2], use_points=points)
+
+        freight = {}
+        shops = []
+        for sh in r["shops"]:
+            cur.execute("SELECT freight_json FROM shop WHERE merchant_id=%s", (sh["merchant_id"],))
+            fj = json.loads(cur.fetchone()[0] or "{}")
+            base = float(sh["net"])
+            f = mall.money(0) if (fj.get("free_over") and base >= fj["free_over"]) else mall.money(fj.get("fee", 0))
+            freight[sh["merchant_id"]] = f
+            shops.append({
+                "merchant_id": sh["merchant_id"],
+                "goods": str(sh["goods_amount"]), "promo": str(sh["promo_amount"]),
+                "net": str(sh["net"]), "freight": str(f),
+                "lines": [{"sku": l["sku_id"], "title": l["title"], "qty": l["qty"],
+                           "unit_price": str(l["unit_price"]), "amount": str(l["amount"]),
+                           "alloc": str(l["alloc"])} for l in sh["lines"]],
+            })
+        total = mall.money(r["total"] + sum(freight.values()))
+        return {"member": {"id": m[0], "nickname": m[1], "points": m[2]},
+                "shops": shops,
+                "coupon": str(r["coupon_amount"]),
+                "points_amount": str(r["points_amount"]), "points_used": r["points_used"],
+                "platform_amount": str(r.get("platform_amount", 0)),
+                "goods_total": str(r["goods_amount"]) if "goods_amount" in r else None,
+                "promo_total": str(r["promo_amount"]) if "promo_amount" in r else None,
+                "total_no_freight": str(r["total"]), "total": str(total),
+                "platform_promo_id": r["platform_promo_id"]}
+    finally:
+        c.close()
+
+
+def pay_after_delay(pay_no):
+    """模拟渠道异步回调：先返回 PENDING，1.5 秒后后台把单置为 PAID。"""
+    def run():
+        time.sleep(PAY_CALLBACK_DELAY)
+        try:
+            mall.pay_order(pay_no)
+            print(f"  [回调] {pay_no} → PAID", flush=True)
+        except BaseException as e:                     # 线程里必须自己兜住异常
+            print(f"  [回调失败] {pay_no}: {e}", file=sys.stderr, flush=True)
+    threading.Thread(target=run, daemon=True).start()
+
+
+# ============================================================
+# HTTP
+# ============================================================
+class Handler(BaseHTTPRequestHandler):
+    server_version = "cloudmall/1.0"
+
+    # ---------- 基础设施 ----------
+    def _send(self, obj, code=200, ctype="application/json; charset=utf-8"):
+        body = obj if isinstance(obj, bytes) else json.dumps(obj, ensure_ascii=False,
+                                                             default=_json_default).encode("utf-8")
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _err(self, msg, code=400):
+        self._send({"ok": False, "error": str(msg)}, code)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if not n:
+            return {}
+        return json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("  %s %s\n" % (self.command, self.path))
+
+    # ---------- 路由 ----------
+    def do_GET(self):
+        u = urlparse(self.path)
+        q = parse_qs(u.query)
+        try:
+            if u.path in ("/", "/index.html", "/mall.html"):
+                with open(WEB, "rb") as f:
+                    return self._send(f.read(), ctype="text/html; charset=utf-8")
+            if u.path == "/api/products":
+                return self._send(api_products())
+            if u.path == "/api/members":
+                return self._send(api_members())
+            if u.path == "/api/quote":
+                return self._send(quote_full(q.get("items", [""])[0],
+                                             int(q.get("member", ["1"])[0]),
+                                             int(q.get("points", ["0"])[0])))
+            if u.path == "/api/order":
+                return self._send(api_order(q.get("no", [""])[0]))
+            if u.path == "/api/payment":
+                return self._send(api_payment(q.get("no", [""])[0]))
+            if u.path == "/api/health":
+                return self._send({"ok": True, "pay_callback_delay": PAY_CALLBACK_DELAY})
+            return self._err("not found", 404)
+        except BaseException as e:
+            return self._err(e, 400)
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        try:
+            b = self._body()
+            if u.path == "/api/order":
+                return self._send(api_place_order(b))
+            if u.path == "/api/pay":
+                return self._send(api_pay(b))
+            if u.path == "/api/track":
+                return self._send(api_track(b))
+            return self._err("not found", 404)
+        except BaseException as e:
+            return self._err(e, 400)
+
+
+# ============================================================
+# API 实现
+# ============================================================
+def api_products():
+    c = mall.conn()
+    try:
+        cur = c.cursor()
+        cur.execute("""SELECT s.id, p.title, s.price, s.stock, m.name, s.spec, p.limit_per_user
+                       FROM sku s JOIN product p ON p.id=s.product_id
+                       JOIN merchant m ON m.id=p.merchant_id
+                       WHERE p.status='ON_SALE' ORDER BY s.id""")
+        items = [{"sku": r[0], "title": r[1], "price": str(r[2]), "stock": r[3],
+                  "merchant": r[4], "spec": r[5], "limit": r[6]} for r in cur.fetchall()]
+        return {"ok": True, "items": items}
+    finally:
+        c.close()
+
+
+def api_members():
+    c = mall.conn()
+    try:
+        cur = c.cursor()
+        cur.execute("SELECT id, nickname, level, points FROM `member` ORDER BY id")
+        return {"ok": True, "items": [{"id": r[0], "nickname": r[1], "level": r[2], "points": r[3]}
+                                      for r in cur.fetchall()]}
+    finally:
+        c.close()
+
+
+def api_place_order(b):
+    items = b.get("items") or ""
+    member = int(b.get("member") or 1)
+    points = int(b.get("points") or 0)
+    # 客户端没给 request_id 时服务端自己生成一个：仍然幂等，只是重试语义弱
+    request_id = str(b.get("request_id") or uuid.uuid4())
+    # 故意忽略 b 里的任何价格字段——前端改价在这里无效
+    # allow_duplicate=True 时跳过"120 秒同金额"启发式拦截（自测用，避免撞上历史未支付单）
+    r = mall.place_order(items, member, points, request_id=request_id,
+                         idem=bool(b.get("allow_duplicate")))
+    r["request_id"] = request_id
+    return r
+
+
+def api_order(order_no):
+    c = mall.conn()
+    try:
+        r = _row_status(c, order_no)
+        if not r:
+            raise ValueError(f"订单 {order_no} 不存在")
+        return {"ok": True, "order": r}
+    finally:
+        c.close()
+
+
+def api_payment(pay_no):
+    c = mall.conn()
+    try:
+        cur = c.cursor()
+        cur.execute("""SELECT p.pay_no, p.status, p.total_amount, p.paid_at,
+                              o.order_no, o.status
+                       FROM payment_order p LEFT JOIN `order` o ON o.payment_order_id=p.id
+                       WHERE p.pay_no=%s""", (pay_no,))
+        rows = cur.fetchall()
+        if not rows:
+            raise ValueError(f"支付单 {pay_no} 不存在")
+        return {"ok": True, "pay_no": rows[0][0], "status": rows[0][1],
+                "total": str(rows[0][2]), "paid_at": rows[0][3],
+                "orders": [{"order_no": x[4], "status": x[5]} for x in rows]}
+    finally:
+        c.close()
+
+
+def api_pay(b):
+    pay_no = (b.get("pay_no") or "").strip()
+    if not pay_no:
+        raise ValueError("pay_no 必填")
+    c = mall.conn()
+    try:
+        cur = c.cursor()
+        cur.execute("SELECT status FROM payment_order WHERE pay_no=%s", (pay_no,))
+        row = cur.fetchone()
+        if not row:
+            raise ValueError(f"支付单 {pay_no} 不存在")
+        if row[0] != "INIT":
+            raise ValueError(f"支付单状态是 {row[0]}，不能再次支付")
+    finally:
+        c.close()
+    pay_after_delay(pay_no)      # 只安排回调，不在这里改状态
+    return {"ok": True, "pay_no": pay_no, "status": "PENDING",
+            "note": f"{PAY_CALLBACK_DELAY} 秒后回调，请轮询 /api/payment?no=" + pay_no}
+
+
+def api_track(b):
+    etype = b.get("type")
+    sid = b.get("session_id")
+    if not etype or not sid:
+        raise ValueError("type 与 session_id 必填")
+    c = mall.conn()
+    try:
+        with c.cursor() as cur:
+            track.insert(cur, sid, etype, member_id=b.get("member"), page=b.get("page"),
+                         sku_id=b.get("sku"), biz_no=b.get("biz_no"), source=b.get("source"),
+                         device=b.get("device") or "pc",
+                         props=b.get("props"), event_no=b.get("event_no"))
+        c.commit()
+        return {"ok": True}
+    finally:
+        c.close()
+
+
+def main():
+    ap = argparse.ArgumentParser(description="云Mall 前端（JSON API + 单页）")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8000)
+    a = ap.parse_args()
+
+    print("· 补表：08-events.sql / 10-idempotency.sql")
+    _ensure_sql("08-events.sql", "10-idempotency.sql")
+    if not os.path.exists(WEB):
+        raise SystemExit(f"页面文件不存在：{WEB}")
+
+    srv = ThreadingHTTPServer((a.host, a.port), Handler)
+    print(f"✔ 服务已启动： http://{a.host}:{a.port}")
+    print("  规则：金额服务端算 / 下单带 request_id 幂等 / 支付返回 PENDING 并异步回调")
+    print("  停止：Ctrl+C")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\n已停止")
+    finally:
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

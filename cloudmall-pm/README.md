@@ -37,16 +37,20 @@ cloudmall-pm/
 ├── sql/
 │   ├── 01-schema.sql                20 张核心表
 │   ├── 02-seed.sql                  3 可营业商家 + 10 商品 + 5 促销 + 3 会员
-│   ├── 03-checks.sql                R1–R10 共 14 条断言 + B1–B13 看板（51 条语句）
+│   ├── 03-checks.sql                R1–R11 共 15 条断言 + B1–B13 看板（53 条语句）
 │   ├── 08-events.sql                埋点表 event_log（第 21 张）
-│   └── 09-events-funnel.sql         B10–B14：PV/UV、跳出率、漏斗、渠道归因
+│   ├── 09-events-funnel.sql         B10–B14：PV/UV、跳出率、漏斗、渠道归因
+│   └── 10-idempotency.sql           幂等凭证 order_request（M12，第 22 张）
 ├── ci/ci.yml                        CI 模板（`cp` 到 .github/workflows/ 生效）
 ├── scripts/
 │   ├── promo_engine.py              促销引擎（纯标准库，可单独跑）
 │   ├── mall.py                      命令行演示器：init/quote/order/pay/ship/confirm/cancel/refund/dash/check/demo
 │   ├── track.py                     埋点上报 + `--synth` 按概率模型造会话（CI 用它造数）
 │   ├── ci_assert.py                 断言运行器（`--selftest` 只认 SELFTEST=PASS）
-│   └── ci_flow.py                   端到端流程：品牌单 / 合单 / 部分退款 / 埋点造数 / 超额退款负向用例
+│   ├── ci_flow.py                   端到端流程：品牌单 / 合单 / 部分退款 / 埋点造数 / 超额退款负向用例
+│   ├── serve.py                     ← M12 前端：http.server + JSON API（金额服务端算/下单幂等/支付异步）
+│   └── api_selftest.py              ← M12 验收：起真服务跑 6 项行为验证，跑完自动清理并回补库存
+├── web/mall.html                    单文件页面（原生 JS，无构建、无依赖）
 └── submissions/                     放你自己填的验收报告、UAT 跟踪表
 ```
 
@@ -114,7 +118,7 @@ cloudmall-pm/
 5. **优惠必须分摊到行**，因为退款是按行退的；分摊要**尾差归位**，因为一分钱对不上财务就挂。
 6. **GMV 有三个口径**：下单看吸引力、成交看转化、实收看质量。
 7. **履约看 P50/P90 不看平均**，否则极端单被摊平。
-8. **8 条质量红线必须能跑**：抓不到人为篡改的红线是摆设（R1–R10 共 14 条断言，含 R6a/b/c/d、R8b 整单售后维度，以及 R9/R10 的埋点勾稽与漏斗完整性）。
+8. **8 条质量红线必须能跑**：抓不到人为篡改的红线是摆设（R1–R11 共 15 条断言，含 R6a/b/c/d、R8b 整单售后维度，以及 R9/R10 的埋点勾稽与漏斗完整性）。
 
 ### 定版数字（本机 2026-12-21 全链路跑完，`check` 全绿）
 
@@ -137,7 +141,7 @@ cloudmall-pm/
 
 | 做不到 | 原因 | 现状 |
 | --- | --- | --- |
-| 小程序 / H5 前端 | 只做命令行模拟 | **M12 待做**：`mall.py serve` + 单文件 HTML |
+| 小程序 / H5 前端 | 只做命令行模拟 | **M12 已做**：`serve.py` + `web/mall.html`（原生 JS，非小程序） |
 | 真微信支付进件 | 无营业执照 / 法人 / 结算账户 | **真做不了**；拆成 M16「进件状态机 + 材料清单」+「支付协议仿真」 |
 | 流量看板（UV/PV/转化率） | 无埋点表 | **M11 已做**：`event_log` + B10–B14 + R9/R10 |
 | CPS 分销 / 拼团 / 抽奖 | 只留枚举与数据位 | **M13/M14 待做**：拼团状态机、渠道码与结算冲回 |
@@ -158,7 +162,7 @@ cloudmall-pm/
 |---|---|---|---|
 | M10 | CI + Code Review | ✅ 完成 | `gh run list` → `✓ success`；徽章 `ci - passing`；三次失败原因见 `docs/10` |
 | M11 | 埋点 + UV/PV 漏斗 | ✅ 完成 | `track.py synth --sessions 120` → B10–B14 有分布；断言 R9/R10 |
-| M12 | 前端（JSON API + 单页 HTML） | ⬜ 待做 | — |
+| M12 | 前端（JSON API + 单页 HTML） | ✅ 完成 | `api_selftest.py` 6 项全绿（服务端算价/幂等/异步）；断言 R11 |
 | M13 | 拼团（开团/参团/成团/超时退款） | ⬜ 待做 | — |
 | M14 | CPS 分销（渠道码/结算/退货冲回） | ⬜ 待做 | — |
 | M15 | 对账单比对（注入 4 类差异） | ⬜ 待做 | — |

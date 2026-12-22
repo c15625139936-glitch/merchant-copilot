@@ -121,7 +121,7 @@ def usable_coupon(cur, mid, threshold_check=None):
 # 子命令
 # ============================================================
 def cmd_init(args):
-    for f in ("01-schema.sql", "02-seed.sql"):
+    for f in ("01-schema.sql", "02-seed.sql", "08-events.sql", "10-idempotency.sql"):
         _run_sql_file(f, strict=True)
         print(f"✔ {f}")
     print("数据库 cloudmall 就绪")
@@ -177,109 +177,143 @@ def cmd_quote(args):
     c.close()
 
 
-def cmd_order(args):
+def place_order(items, member, points=0, idem=False, request_id=None):
+    """下单核心：CLI 与 HTTP API 共用，返回 dict（不打印）。
+
+    为什么把"算价"和"记账"放在这里而不是 API 层：
+      前端能改的东西只有三样——商品、数量、会员。**价格永远从库里读**，
+      前端传什么 price 字段都不看。改价这件事在架构上就不该有入口。
+
+    幂等（request_id）：
+      命中 order_request 就直接返回上次的响应，一行都不重算、不重扣库存。
+      这就是"连点两次不出两单"的实现位置——不是靠前端禁用按钮。
+    """
     c = conn()
     try:
         cur = c.cursor()
-        cart = load_cart(cur, args.items)
+        if request_id:
+            cur.execute("SELECT response_json FROM order_request WHERE request_id=%s", (request_id,))
+            hit = cur.fetchone()
+            if hit:
+                out = json.loads(hit[0])
+                out["idempotent_replay"] = True
+                return out
+
+        cart = load_cart(cur, items)
         promos = load_promos(cur)
-        m = member_state(cur, args.member)
-        cp = usable_coupon(cur, args.member)
-        r = quote(cart, promos, coupon=cp, points_available=m[2], use_points=args.points)
+        m = member_state(cur, member)
+        if not m:
+            raise SystemExit(f"会员 {member} 不存在")
+        cp = usable_coupon(cur, member)
+        r = quote(cart, promos, coupon=cp, points_available=m[2], use_points=points)
 
         # 运费：按店铺模板
         freight_by_mid = {}
-        for s in r["shops"]:
-            cur.execute("SELECT freight_json FROM shop WHERE merchant_id=%s", (s["merchant_id"],))
+        for sh in r["shops"]:
+            cur.execute("SELECT freight_json FROM shop WHERE merchant_id=%s", (sh["merchant_id"],))
             fj = cur.fetchone()[0]
             fj = json.loads(fj) if fj else {"free_over": 0, "fee": 0}
-            base = float(s["net"])
-            # 运费一律用 Decimal：金额绝不能用 float（会和 Decimal 相加直接抛 TypeError）
-            freight_by_mid[s["merchant_id"]] = (
+            base = float(sh["net"])
+            freight_by_mid[sh["merchant_id"]] = (
                 money(0) if (fj.get("free_over") and base >= fj["free_over"]) else money(fj.get("fee", 0))
             )
 
         from promo_engine import allocate
-        nets = [s["net"] for s in r["shops"]]
+        nets = [sh["net"] for sh in r["shops"]]
         pts_shares = allocate(r["points_amount"], [float(n) for n in nets])
-
         total = money(r["total"] + sum(freight_by_mid.values()))
 
-        # 幂等守门：120 秒内同一会员、同一金额、仍未支付的支付单 = 重复提交
-        # 生产做法应是「客户端 token + 唯一索引」，这里是可跑的最小近似
+        # 第一道幂等：120 秒内同一会员、同一金额、仍未支付的支付单 = 重复提交
         cur.execute("""SELECT p.pay_no FROM payment_order p
                        WHERE p.member_id=%s AND p.total_amount=%s AND p.status='INIT'
                          AND p.created_at >= DATE_SUB(NOW(), INTERVAL 120 SECOND)
-                       ORDER BY p.id DESC LIMIT 1""", (args.member, total))
+                       ORDER BY p.id DESC LIMIT 1""", (member, total))
         dup = cur.fetchone()
-        if dup and not getattr(args, "idem", False):
-            print(f"⚠ 120 秒内已有同金额未支付单 {dup[0]}（{total} 元），判定为重复提交，已拦截新建。")
-            print(f"  要继续支付原单：python3 scripts/mall.py pay --pay-no {dup[0]}")
-            print("  确实要再下一单：在命令末尾加 --idem")
-            return
+        if dup and not idem:
+            return {"blocked": True, "pay_no": dup[0], "total": str(total), "reason": "idem_120s"}
 
         pay_no = no("P")
         cur.execute("INSERT INTO payment_order (pay_no, member_id, total_amount, status) VALUES (%s,%s,%s,'INIT')",
-                    (pay_no, args.member, total))
+                    (pay_no, member, total))
         pay_id = cur.lastrowid
         split = "SPLIT" if len(r["shops"]) > 1 else "SINGLE"
 
         order_nos = []
-        for idx, s in enumerate(r["shops"]):
+        for idx, sh in enumerate(r["shops"]):
             ono = no("O")
             order_nos.append(ono)
-            freight = money(freight_by_mid[s["merchant_id"]])
+            freight = money(freight_by_mid[sh["merchant_id"]])
             pts_share = pts_shares[idx]
-            pay_amt = money(s["net"] - pts_share + freight)
-            # 修 BUG-112：优惠必须按「谁承担」记账，不能混在 promo_amount 里。
-            # 商家承担 = 单品优惠 + 店铺级优惠；平台承担 = 平台级优惠 + 平台券 + 积分抵扣。
-            merchant_disc = money(s["item_discount"] + s["shop_promo_amount"])
-            platform_disc = money(s["platform_amount"] + s["coupon_amount"] + pts_share)
+            pay_amt = money(sh["net"] - pts_share + freight)
+            merchant_disc = money(sh["item_discount"] + sh["shop_promo_amount"])
+            platform_disc = money(sh["platform_amount"] + sh["coupon_amount"] + pts_share)
             cur.execute("""INSERT INTO `order`
               (order_no,payment_order_id,merchant_id,member_id,split_type,status,
                goods_amount,freight_amount,promo_amount,merchant_discount,platform_discount,
                points_amount,pay_amount,receiver_json)
               VALUES (%s,%s,%s,%s,%s,'PENDING_PAY',%s,%s,%s,%s,%s,%s,%s,%s)""",
-                        (ono, pay_id, s["merchant_id"], args.member, split,
-                         s["goods_amount"], freight, s["promo_amount"],
+                        (ono, pay_id, sh["merchant_id"], member, split,
+                         sh["goods_amount"], freight, sh["promo_amount"],
                          merchant_disc, platform_disc, pts_share, pay_amt,
                          json.dumps({"name": "林小满", "phone": "138****0001", "addr": "深圳市南山区科技园"},
                                     ensure_ascii=False)))
             oid = cur.lastrowid
-            for l in s["lines"]:
+            for ln in sh["lines"]:
                 cur.execute("""INSERT INTO order_item
                   (order_id,sku_id,product_id,qty,unit_price,item_amount,discount_alloc,pay_amount,promo_snapshot)
                   VALUES (%s,%s,(SELECT product_id FROM sku WHERE id=%s),%s,%s,%s,%s,%s,%s)""",
-                            (oid, l["sku_id"], l["sku_id"], l["qty"], l["unit_price"], l["amount"],
-                             l["alloc"], money(l["amount"] - l["alloc"]),
-                             json.dumps({"itemPromoId": l.get("item_promo_id"),
-                                         "shopPromoId": s.get("shop_promo_id"),
+                            (oid, ln["sku_id"], ln["sku_id"], ln["qty"], ln["unit_price"], ln["amount"],
+                             ln["alloc"], money(ln["amount"] - ln["alloc"]),
+                             json.dumps({"itemPromoId": ln.get("item_promo_id"),
+                                         "shopPromoId": sh.get("shop_promo_id"),
                                          "platformPromoId": r["platform_promo_id"]},
                                         ensure_ascii=False)))
                 # 扣库存（条件更新防超卖：WHERE stock >= qty）
                 cur.execute("UPDATE sku SET stock=stock-%s, locked_stock=locked_stock+%s WHERE id=%s AND stock>=%s",
-                            (l["qty"], l["qty"], l["sku_id"], l["qty"]))
+                            (ln["qty"], ln["qty"], ln["sku_id"], ln["qty"]))
                 if cur.rowcount == 0:
-                    raise SystemExit(f"SKU {l['sku_id']} 库存不足，整单回滚")
+                    raise SystemExit(f"SKU {ln['sku_id']} 库存不足，整单回滚")
             cur.execute("""INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason)
                            VALUES (%s,'NONE','PENDING_PAY','member','提交订单')""", (oid,))
+
+        out = {"pay_no": pay_no, "total": str(total), "split": split,
+               "order_nos": order_nos, "member": member}
+        if request_id:
+            cur.execute("""INSERT INTO order_request (request_id, pay_no, response_json)
+                           VALUES (%s,%s,%s)""",
+                        (request_id, pay_no, json.dumps(out, ensure_ascii=False)))
         c.commit()
-        print(f"支付单 {pay_no}  金额 {total}  模式 {split}")
-        for ono in order_nos:
-            print(f"  子订单 {ono}")
-        print("下一步：python3 scripts/mall.py pay --pay-no " + pay_no)
+        return out
     except SystemExit:
+        c.rollback()
+        raise
+    except Exception:
         c.rollback()
         raise
     finally:
         c.close()
 
 
-def cmd_pay(args):
+def cmd_order(args):
+    r = place_order(args.items, args.member, args.points,
+                    idem=getattr(args, "idem", False), request_id=getattr(args, "request_id", None))
+    if r.get("blocked"):
+        print(f"⚠ 120 秒内已有同金额未支付单 {r['pay_no']}（{r['total']} 元），判定为重复提交，已拦截新建。")
+        print(f"  要继续支付原单：python3 scripts/mall.py pay --pay-no {r['pay_no']}")
+        print("  确实要再下一单：在命令末尾加 --idem")
+        return
+    print(f"支付单 {r['pay_no']}  金额 {r['total']}  模式 {r['split']}")
+    for ono in r["order_nos"]:
+        print(f"  子订单 {ono}")
+    print("下一步：python3 scripts/mall.py pay --pay-no " + r["pay_no"])
+
+
+def pay_order(pay_no):
+    """支付核心：CLI / API / 模拟渠道回调共用。返回 dict。"""
     c = conn()
     try:
         cur = c.cursor()
-        cur.execute("SELECT id,total_amount,status FROM payment_order WHERE pay_no=%s FOR UPDATE", (args.pay_no,))
+        cur.execute("SELECT id,total_amount,status FROM payment_order WHERE pay_no=%s FOR UPDATE", (pay_no,))
         p = cur.fetchone()
         if not p or p[2] != "INIT":
             raise SystemExit("支付单不存在或状态不是 INIT")
@@ -295,23 +329,29 @@ def cmd_pay(args):
             cur.execute("""INSERT INTO fund_flow (biz_no,order_id,payment_order_id,merchant_id,action,wallet,direction,amount)
                            VALUES (%s,%s,%s,%s,'FREEZE','MERCHANT_SUB','IN',%s)""", (ono, oid, pid, mid, pay_amt))
         # 修 BUG-112：补差金额直接读订单上的平台承担额，不再从行快照里反推。
-        # 原来用 SUM(order_item.discount_alloc) 反推，那列是「整行优惠」（店铺+平台+券混在一起），
-        # 结果把商家自己打的 9 折也当成平台补贴补给了商家（136.40 而不是 80.00）。
         cur.execute("""SELECT id, merchant_id, platform_discount FROM `order`
                        WHERE payment_order_id=%s AND platform_discount > 0""", (pid,))
         for oid, mid, plat_disc in cur.fetchall():
             cur.execute("""INSERT INTO fund_flow (biz_no,order_id,payment_order_id,merchant_id,action,wallet,direction,amount)
                            VALUES (%s,%s,%s,%s,'SUBSIDY','PLATFORM','OUT',%s)""",
-                        (args.pay_no + f"-SUB-{mid}", oid, pid, mid, plat_disc))
+                        (pay_no + f"-SUB-{mid}", oid, pid, mid, plat_disc))
         c.commit()
-        print(f"✔ 支付成功：{args.pay_no}  {amount} 元已冻结到各商家二级商户号")
-        print(f"  本次拆出 {len(rows)} 个子订单")
-        print("下一步：python3 scripts/mall.py ship --order-no <子订单号> --express 顺丰 --no SF123456")
+        return {"pay_no": pay_no, "amount": str(amount), "orders": [r[1] for r in rows]}
     except SystemExit:
+        c.rollback()
+        raise
+    except Exception:
         c.rollback()
         raise
     finally:
         c.close()
+
+
+def cmd_pay(args):
+    r = pay_order(args.pay_no)
+    print(f"✔ 支付成功：{r['pay_no']}  {r['amount']} 元已冻结到各商家二级商户号")
+    print(f"  本次拆出 {len(r['orders'])} 个子订单")
+    print("下一步：python3 scripts/mall.py ship --order-no <子订单号> --express 顺丰 --no SF123456")
 
 
 def cmd_ship(args):
@@ -587,6 +627,11 @@ def cmd_dash(args):
 
 
 def cmd_check(args):
+    # 断言会引用 M11/M12 新增的表（event_log / order_request）。
+    # 老库没有它们时，R9/R11 会直接报 "table doesn't exist" —— 那不是断言失败，
+    # 是环境没准备好。所以先幂等地补两张（IF NOT EXISTS，重复跑无害）。
+    _run_sql_file("08-events.sql", strict=True)
+    _run_sql_file("10-idempotency.sql", strict=True)
     _run_sql_file("03-checks.sql")
 
 

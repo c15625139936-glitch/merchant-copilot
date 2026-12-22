@@ -38,7 +38,7 @@ cloudmall-pm/
 │   ├── 02-seed.sql                  3 可营业商家 + 10 商品 + 5 促销 + 3 会员
 │   ├── 03-checks.sql                R1–R10 共 14 条断言 + B1–B13 看板（51 条语句）
 │   ├── 08-events.sql                埋点表 event_log（第 21 张）
-│   └── 09-events-funnel.sql         B10–B13：PV/UV、跳出率、漏斗、渠道归因
+│   └── 09-events-funnel.sql         B10–B14：PV/UV、跳出率、漏斗、渠道归因
 ├── ci/ci.yml                        CI 模板（`cp` 到 .github/workflows/ 生效）
 ├── scripts/
 │   ├── promo_engine.py              促销引擎（纯标准库，可单独跑）
@@ -138,7 +138,7 @@ cloudmall-pm/
 | --- | --- | --- |
 | 小程序 / H5 前端 | 只做命令行模拟 | **M12 待做**：`mall.py serve` + 单文件 HTML |
 | 真微信支付进件 | 无营业执照 / 法人 / 结算账户 | **真做不了**；拆成 M16「进件状态机 + 材料清单」+「支付协议仿真」 |
-| 流量看板（UV/PV/转化率） | 无埋点表 | **M11 已做**：`event_log` + B10–B13 + R9/R10 |
+| 流量看板（UV/PV/转化率） | 无埋点表 | **M11 已做**：`event_log` + B10–B14 + R9/R10 |
 | CPS 分销 / 拼团 / 抽奖 | 只留枚举与数据位 | **M13/M14 待做**：拼团状态机、渠道码与结算冲回 |
 | Code Review / BVT 自动化 | 无 CI 环境 | **M10 已做**：GitHub Actions 两 job 全绿，自测判定下沉到脚本 |
 | 真实对账单比对 | 无真实微信/支付宝账单 | **M15 待做**：`reconcile.py` + 注入 4 类差异 |
@@ -156,7 +156,7 @@ cloudmall-pm/
 | 轮 | 内容 | 状态 | 证据 |
 |---|---|---|---|
 | M10 | CI + Code Review | ✅ 完成 | `gh run list` → `✓ success`；徽章 `ci - passing`；三次失败原因见 `docs/10` |
-| M11 | 埋点 + UV/PV 漏斗 | ✅ 完成 | `track.py synth --sessions 120` → B10–B13 有分布；断言 R9/R10 |
+| M11 | 埋点 + UV/PV 漏斗 | ✅ 完成 | `track.py synth --sessions 120` → B10–B14 有分布；断言 R9/R10 |
 | M12 | 前端（JSON API + 单页 HTML） | ⬜ 待做 | — |
 | M13 | 拼团（开团/参团/成团/超时退款） | ⬜ 待做 | — |
 | M14 | CPS 分销（渠道码/结算/退货冲回） | ⬜ 待做 | — |

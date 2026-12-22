@@ -80,17 +80,27 @@ def cmd_report(a):
 
 
 def cmd_synth(a):
-    """按概率模型造会话：浏览 → 详情 → 加购 → 下单 → 支付，各步按转化率衰减。"""
+    """按概率模型造会话：落地 → 详情 → 加购 → 下单 → 支付，各步按转化率衰减。
+
+    两个刻意的设计，都是被第一次跑出来的数"打回来"才加的：
+      1. 每个页面都要报 page_view（详情/购物车/订单/收银台）。
+         只报落地页的 page_view 会让"跳出率"恒等于 100% —— 因为每个会话
+         都只有 1 次 page_view。数算得对，数据模型是错的。
+      2. 默认 TRUNCATE 再灌（合成数据必须可重放）。追加会让看板把两轮
+         数据叠在一起，读数就废了。要追加用 --keep。
+    """
     random.seed(a.seed)
     ensure_table()
     c = conn()
     with c.cursor() as cur:
-        cur.execute("SELECT id, price FROM sku ORDER BY id")
+        if not a.keep:
+            cur.execute("TRUNCATE TABLE event_log")
+        cur.execute("SELECT id FROM sku ORDER BY id")
         skus = [r[0] for r in cur.fetchall()]
-        # 注意 biz_no 的语义是"这张单据的表内编号，不是同一个东西"：
+        # biz_no 语义是"这张单据在各自表里的编号"，不是同一个东西：
         #   order_submit → order.order_no
         #   pay_success  → payment_order.pay_no
-        # R9 就是按这个语义去各自表里勾稽的，混用会被断言当场抓出来。
+        # R9 就是按这个语义分别勾稽的，混用会被断言当场抓出来。
         cur.execute("""SELECT p.pay_no, o.order_no FROM payment_order p
                        JOIN `order` o ON o.payment_order_id = p.id
                        WHERE p.paid_at IS NOT NULL
@@ -98,7 +108,9 @@ def cmd_synth(a):
         paid = [(r[0], r[1]) for r in cur.fetchall()]
 
         now = datetime.now()
-        total_ev, sessions, pay_used = 0, 0, 0
+        ev = 0
+        sessions = pay_used = 0
+        pay_broken = 0
 
         for i in range(a.sessions):
             sid = f"S{a.seed}{i:04d}"
@@ -107,60 +119,59 @@ def cmd_synth(a):
             dev = random.choice(DEVICES)
             t0 = now - timedelta(minutes=random.randint(1, 60 * 24 * 3))
 
-            # 1) 落地页
-            insert(cur, sid, "page_view", member, "list", None, None, src, dev, t0,
-                   props={"pv": 1})
-            total_ev += 1
+            def emit(etype, page, sku=None, biz=None, sec=0, props=None):
+                nonlocal ev
+                insert(cur, sid, etype, member, page, sku, biz, src, dev,
+                       t0 + timedelta(seconds=sec), props)
+                ev += 1
+
+            # ① 落地
+            emit("page_view", "list")
             sessions += 1
 
-            # 跳出：只看一页就走（约 42%）
+            # 跳出：只看一页就走（约 42%）。注意此时会话只有 1 次 page_view，
+            # 这才是"跳出率"的分子。
             if random.random() < 0.42:
                 continue
 
-            # 2) 浏览若干商品详情
-            views = random.randint(1, 4)
-            picked = random.sample(skus, k=min(views, len(skus)))
+            # ② 浏览若干商品详情（每次浏览 = 一次 page_view + 一次 item_view）
+            picked = random.sample(skus, k=min(random.randint(1, 4), len(skus)))
             for k, sku in enumerate(picked):
-                insert(cur, sid, "item_view", member, "detail", sku, None, src, dev,
-                       t0 + timedelta(seconds=20 * (k + 1)))
-                total_ev += 1
-            # 详情页转化：约 18% 加购
-            if random.random() >= 0.18:
+                emit("page_view", "detail", sku, sec=20 * (k + 1))
+                emit("item_view", "detail", sku, sec=20 * (k + 1) + 3)
+            if random.random() >= 0.18:          # 详情→加购 18%
                 continue
 
             sku = random.choice(picked)
-            insert(cur, sid, "add_cart", member, "cart", sku, None, src, dev,
-                   t0 + timedelta(minutes=2))
-            total_ev += 1
-            insert(cur, sid, "checkout", member, "order", sku, None, src, dev,
-                   t0 + timedelta(minutes=3))
-            total_ev += 1
+            emit("add_cart", "cart", sku, sec=120)
+            emit("page_view", "cart", sku, sec=118)
+            emit("checkout", "order", sku, sec=180)
+            emit("page_view", "order", sku, sec=179)
 
-            # 加购到下单：约 55%
-            if random.random() >= 0.55:
+            if random.random() >= 0.55:          # 加购→下单 55%
                 continue
-            # 有真实已支付订单时把事件挂上去（让 R9 有东西可勾稽）
+
             pay_no = order_no = None
             if pay_used < len(paid) and random.random() < 0.7:
                 pay_no, order_no = paid[pay_used]
                 pay_used += 1
-            insert(cur, sid, "order_submit", member, "order", sku, order_no, src, dev,
-                   t0 + timedelta(minutes=4))
-            total_ev += 1
+            else:
+                pay_broken += 1                   # 没有真实单号可挂，链就断在这
+            emit("order_submit", "order", sku, order_no, sec=240)
+            emit("page_view", "pay", sku, pay_no, sec=239)
 
-            # 下单到支付：约 80%
-            if pay_no and random.random() < 0.8:
-                insert(cur, sid, "pay_success", member, "pay", sku, pay_no, src, dev,
-                       t0 + timedelta(minutes=5))
-                total_ev += 1
+            if pay_no and random.random() < 0.8:  # 下单→支付 80%
+                emit("pay_success", "pay", sku, pay_no, sec=300)
             elif random.random() < 0.3:
-                insert(cur, sid, "pay_fail", member, "pay", sku, pay_no, src, dev,
-                       t0 + timedelta(minutes=5), props={"reason": "余额不足"})
-                total_ev += 1
+                emit("pay_fail", "pay", sku, pay_no, sec=300,
+                     props={"reason": "余额不足"})
 
     c.close()
-    print(f"✔ 合成 {sessions} 个会话、{total_ev} 条事件；"
-          f"其中 {pay_used} 个会话挂了真实订单号")
+    if pay_broken:
+        print(f"⚠ 有 {pay_broken} 个会话走到下单却没有真实支付单可挂（库中已支付单只有 "
+              f"{len(paid)} 个）——这些会话的「支付」环节会断，漏斗末端的样本被截断。")
+    print(f"✔ 合成 {sessions} 个会话、{ev} 条事件；"
+          f"其中 {pay_used} 个会话挂了真实订单号（重放：{'追加' if a.keep else '先清空'}）")
 
 
 def main():
@@ -184,6 +195,7 @@ def main():
     s = sub.add_parser("synth")
     s.add_argument("--sessions", type=int, default=120)
     s.add_argument("--seed", type=int, default=42)
+    s.add_argument("--keep", action="store_true", help="追加而不是先 TRUNCATE（默认清空）")
     s.set_defaults(func=cmd_synth)
 
     a = p.parse_args()

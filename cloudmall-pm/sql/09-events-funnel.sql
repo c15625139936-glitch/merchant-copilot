@@ -95,3 +95,15 @@ SELECT
 FROM v_funnel_session
 GROUP BY first_source
 ORDER BY `会话数` DESC;
+
+SELECT '=== B14 埋点可信域：多少支付会话能对上真单（看转化率前先看样本量）===' AS dashboard;
+
+SELECT
+  COUNT(DISTINCT e.session_id)                                              AS `支付会话`,
+  COUNT(DISTINCT CASE WHEN p.pay_no IS NOT NULL THEN e.session_id END)      AS `其中可勾稽真单`,
+  COUNT(DISTINCT CASE WHEN p.pay_no IS NULL THEN e.session_id END)         AS `无单可勾稽`,
+  ROUND(100 * COUNT(DISTINCT CASE WHEN p.pay_no IS NOT NULL THEN e.session_id END)
+        / NULLIF(COUNT(DISTINCT e.session_id), 0), 2)                       AS `可勾稽占比%`
+FROM event_log e
+LEFT JOIN payment_order p ON p.pay_no = e.biz_no AND p.paid_at IS NOT NULL
+WHERE e.event_type = 'pay_success';

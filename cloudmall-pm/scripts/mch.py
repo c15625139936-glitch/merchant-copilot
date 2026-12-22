@@ -117,10 +117,16 @@ def upload(apply_no, doc_type, expire_at=None):
         cur = c.cursor()
         if not _get(cur, apply_no):
             raise SystemExit(f"申请 {apply_no} 不存在")
+        # 注意：这里不能用 rowcount 判"材料类型是否存在"。
+        # pymysql 默认没有开 CLIENT.FOUND_ROWS，rowcount 返回的是 **affected rows（真正变了的行）**：
+        # 重复上传同一份材料时值没变，rowcount 就是 0 —— 会被误判成"清单里没有这个材料"。
+        # （CI 第一轮就是这么红的：驳回后重传营业执照，报"材料类型不在清单里"。）
+        cur.execute("SELECT id FROM mch_material WHERE apply_no=%s AND doc_type=%s",
+                    (apply_no, doc_type))
+        if not cur.fetchone():
+            raise SystemExit(f"材料类型 {doc_type} 不在清单里")
         cur.execute("""UPDATE mch_material SET status='UPLOADED', expire_at=%s
                        WHERE apply_no=%s AND doc_type=%s""", (expire_at, apply_no, doc_type))
-        if cur.rowcount == 0:
-            raise SystemExit(f"材料类型 {doc_type} 不在清单里")
         c.commit()
     finally:
         c.close()

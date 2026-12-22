@@ -1,0 +1,32 @@
+[
+  {
+    "template_id": "CP_FULL_100",
+    "productCode": "FULL_CUT",
+    "name": "满300减50",
+    "type": "满减",
+    "threshold": 300,
+    "value": 50
+  },
+  {
+    "template_id": "CP_DISCOUNT_9",
+    "productCode": "DISCOUNT",
+    "name": "9折券",
+    "type": "折扣",
+    "rate": 0.9,
+    "maxDiscount": 80
+  },
+  {
+    "template_id": "CP_FREIGHT",
+    "productCode": "FREIGHT",
+    "name": "免运费券",
+    "type": "运费",
+    "value": 12
+  },
+  {
+    "template_id": "CP_GIFT",
+    "productCode": "GIFT",
+    "name": "赠香薰小样",
+    "type": "赠品",
+    "sku": "GIFT01"
+  }
+]

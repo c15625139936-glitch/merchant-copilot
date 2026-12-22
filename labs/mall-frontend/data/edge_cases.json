@@ -1,0 +1,50 @@
+[
+  {
+    "case_id": "E01",
+    "scene": "sku 被删除",
+    "trigger": "商详接口 404/goods 不存在",
+    "expect": "触发 onError 展示兜底页"
+  },
+  {
+    "case_id": "E02",
+    "scene": "库存不足",
+    "trigger": "stock_total=0（见 SKU 中 stock_total=0 的条目）",
+    "expect": "商详置灰 + 加购拦截"
+  },
+  {
+    "case_id": "E03",
+    "scene": "超出门店配送范围",
+    "trigger": "地址距离 > delivery_radius_km",
+    "expect": "商详报错 → 兜底页 + 引导切店"
+  },
+  {
+    "case_id": "E04",
+    "scene": "定店门店装修中",
+    "trigger": "stores[S12].status=装修中",
+    "expect": "跳过该店，按次级规则定店"
+  },
+  {
+    "case_id": "E05",
+    "scene": "券过期",
+    "trigger": "结算时券已过有效期",
+    "expect": "自动取消勾选 + toast，不阻断下单"
+  },
+  {
+    "case_id": "E06",
+    "scene": "地址不支持配送",
+    "trigger": "地址不在任何门店半径内",
+    "expect": "拉起重选地址弹窗"
+  },
+  {
+    "case_id": "E07",
+    "scene": "起购/限购冲突",
+    "trigger": "加购数量 < 起购数 或 > 限购数",
+    "expect": "加减按钮拦截 + 提示文案"
+  },
+  {
+    "case_id": "E08",
+    "scene": "重复提交订单",
+    "trigger": "连续点击「提交订单」",
+    "expect": "按钮防连击 + 请求幂等键"
+  }
+]

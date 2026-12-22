@@ -1,0 +1,57 @@
+{
+  "page_id": "HOME_2026Q4",
+  "page_name": "首页",
+  "version": 3,
+  "pageContentVO": {
+    "components": [
+      {
+        "id": "c_nav_1",
+        "type": "navigation",
+        "props": {
+          "title": "云栖生活",
+          "showBack": false,
+          "backgroundImg": ""
+        }
+      },
+      {
+        "id": "c_banner_1",
+        "type": "banner",
+        "props": {
+          "height": 320,
+          "autoplay": true,
+          "items": [
+            {
+              "img": "https://cdn.example.com/b1.jpg",
+              "link": "/pages/activity/live"
+            }
+          ]
+        }
+      },
+      {
+        "id": "c_coupon_1",
+        "type": "coupon",
+        "props": {
+          "templateIds": [
+            "CP_FULL_100",
+            "CP_DISCOUNT_9"
+          ]
+        }
+      },
+      {
+        "id": "c_goods_1",
+        "type": "goods",
+        "props": {
+          "mode": "waterfall",
+          "spuIds": [
+            "SPU01",
+            "SPU03",
+            "SPU05",
+            "SPU07"
+          ],
+          "showStock": true
+        }
+      }
+    ],
+    "extrenJson": "{}"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "yunqi-admin",
+  "private": true,
+  "scripts": {
+    "start-qa": "umi dev",
+    "build": "umi build"
+  },
+  "dependencies": {
+    "@umijs/max": "^4.1.0",
+    "dva": "^2.4.1",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0",
+    "@tencent/tea-component": "^2.0.0",
+    "tdesign-react": "^1.6.0"
+  },
+  "devDependencies": { "typescript": "^5.4.0", "less": "^4.2.0" }
+}

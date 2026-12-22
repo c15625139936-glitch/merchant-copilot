@@ -1,0 +1,180 @@
+[
+  {
+    "spu_id": "SPU01",
+    "name": "床品·云栖系列1",
+    "category": "床品",
+    "delivery_type": "同城",
+    "skus": [
+      {
+        "sku_id": "SKU0101",
+        "spec": "米白/1.5m",
+        "price": 399,
+        "stock_total": 0
+      },
+      {
+        "sku_id": "SKU0102",
+        "spec": "雾灰/1.8m",
+        "price": 449,
+        "stock_total": 120
+      }
+    ]
+  },
+  {
+    "spu_id": "SPU02",
+    "name": "毛巾浴巾·云栖系列2",
+    "category": "毛巾浴巾",
+    "delivery_type": "同城",
+    "skus": [
+      {
+        "sku_id": "SKU0201",
+        "spec": "米白/1.5m",
+        "price": 89,
+        "stock_total": 40
+      },
+      {
+        "sku_id": "SKU0202",
+        "spec": "雾灰/1.8m",
+        "price": 139,
+        "stock_total": 3
+      },
+      {
+        "sku_id": "SKU0203",
+        "spec": "燕麦/2.0m",
+        "price": 189,
+        "stock_total": 40
+      }
+    ]
+  },
+  {
+    "spu_id": "SPU03",
+    "name": "香薰·云栖系列3",
+    "category": "香薰",
+    "delivery_type": "快递",
+    "skus": [
+      {
+        "sku_id": "SKU0301",
+        "spec": "米白/1.5m",
+        "price": 159,
+        "stock_total": 40
+      },
+      {
+        "sku_id": "SKU0302",
+        "spec": "雾灰/1.8m",
+        "price": 209,
+        "stock_total": 120
+      }
+    ]
+  },
+  {
+    "spu_id": "SPU04",
+    "name": "抱枕·云栖系列4",
+    "category": "抱枕",
+    "delivery_type": "同城",
+    "skus": [
+      {
+        "sku_id": "SKU0401",
+        "spec": "米白/1.5m",
+        "price": 129,
+        "stock_total": 0
+      },
+      {
+        "sku_id": "SKU0402",
+        "spec": "雾灰/1.8m",
+        "price": 179,
+        "stock_total": 0
+      }
+    ]
+  },
+  {
+    "spu_id": "SPU05",
+    "name": "餐厨·云栖系列5",
+    "category": "餐厨",
+    "delivery_type": "同城",
+    "skus": [
+      {
+        "sku_id": "SKU0501",
+        "spec": "米白/1.5m",
+        "price": 199,
+        "stock_total": 0
+      },
+      {
+        "sku_id": "SKU0502",
+        "spec": "雾灰/1.8m",
+        "price": 249,
+        "stock_total": 0
+      }
+    ]
+  },
+  {
+    "spu_id": "SPU06",
+    "name": "收纳·云栖系列6",
+    "category": "收纳",
+    "delivery_type": "快递",
+    "skus": [
+      {
+        "sku_id": "SKU0601",
+        "spec": "米白/1.5m",
+        "price": 149,
+        "stock_total": 3
+      },
+      {
+        "sku_id": "SKU0602",
+        "spec": "雾灰/1.8m",
+        "price": 199,
+        "stock_total": 120
+      },
+      {
+        "sku_id": "SKU0603",
+        "spec": "燕麦/2.0m",
+        "price": 249,
+        "stock_total": 40
+      }
+    ]
+  },
+  {
+    "spu_id": "SPU07",
+    "name": "窗帘·云栖系列7",
+    "category": "窗帘",
+    "delivery_type": "同城",
+    "skus": [
+      {
+        "sku_id": "SKU0701",
+        "spec": "米白/1.5m",
+        "price": 599,
+        "stock_total": 0
+      },
+      {
+        "sku_id": "SKU0702",
+        "spec": "雾灰/1.8m",
+        "price": 649,
+        "stock_total": 0
+      },
+      {
+        "sku_id": "SKU0703",
+        "spec": "燕麦/2.0m",
+        "price": 699,
+        "stock_total": 0
+      }
+    ]
+  },
+  {
+    "spu_id": "SPU08",
+    "name": "地毯·云栖系列8",
+    "category": "地毯",
+    "delivery_type": "同城",
+    "skus": [
+      {
+        "sku_id": "SKU0801",
+        "spec": "米白/1.5m",
+        "price": 459,
+        "stock_total": 40
+      },
+      {
+        "sku_id": "SKU0802",
+        "spec": "雾灰/1.8m",
+        "price": 509,
+        "stock_total": 0
+      }
+    ]
+  }
+]

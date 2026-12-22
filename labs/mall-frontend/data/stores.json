@@ -1,0 +1,134 @@
+[
+  {
+    "store_id": "S01",
+    "name": "云栖生活·南山店",
+    "city": "深圳",
+    "lat": 22.622865,
+    "lng": 113.916395,
+    "delivery_radius_km": 5,
+    "biz_type": "直营",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S02",
+    "name": "云栖生活·福田店",
+    "city": "深圳",
+    "lat": 22.617096,
+    "lng": 114.040942,
+    "delivery_radius_km": 8,
+    "biz_type": "直营",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S03",
+    "name": "云栖生活·罗湖店",
+    "city": "深圳",
+    "lat": 22.48344,
+    "lng": 114.081936,
+    "delivery_radius_km": 5,
+    "biz_type": "直营",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S04",
+    "name": "云栖生活·宝安店",
+    "city": "深圳",
+    "lat": 22.737297,
+    "lng": 114.061944,
+    "delivery_radius_km": 5,
+    "biz_type": "直营",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S05",
+    "name": "云栖生活·龙岗店",
+    "city": "深圳",
+    "lat": 22.680351,
+    "lng": 113.930816,
+    "delivery_radius_km": 3,
+    "biz_type": "直营",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S06",
+    "name": "云栖生活·龙华店",
+    "city": "深圳",
+    "lat": 22.744206,
+    "lng": 114.000229,
+    "delivery_radius_km": 3,
+    "biz_type": "直营",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S07",
+    "name": "云栖生活·光明店",
+    "city": "深圳",
+    "lat": 22.530547,
+    "lng": 113.911384,
+    "delivery_radius_km": 3,
+    "biz_type": "直营",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S08",
+    "name": "云栖生活·坪山店",
+    "city": "深圳",
+    "lat": 22.7066,
+    "lng": 114.136681,
+    "delivery_radius_km": 8,
+    "biz_type": "直营",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S09",
+    "name": "云栖生活·盐田店",
+    "city": "深圳",
+    "lat": 22.741349,
+    "lng": 114.111484,
+    "delivery_radius_km": 5,
+    "biz_type": "加盟",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S10",
+    "name": "云栖生活·大鹏店",
+    "city": "深圳",
+    "lat": 22.747492,
+    "lng": 113.943767,
+    "delivery_radius_km": 3,
+    "biz_type": "加盟",
+    "status": "营业",
+    "support_pickup": true
+  },
+  {
+    "store_id": "S11",
+    "name": "云栖生活·前海店",
+    "city": "深圳",
+    "lat": 22.475774,
+    "lng": 113.860465,
+    "delivery_radius_km": 3,
+    "biz_type": "加盟",
+    "status": "营业",
+    "support_pickup": false
+  },
+  {
+    "store_id": "S12",
+    "name": "云栖生活·蛇口店",
+    "city": "深圳",
+    "lat": 22.462455,
+    "lng": 114.190393,
+    "delivery_radius_km": 3,
+    "biz_type": "加盟",
+    "status": "装修中",
+    "support_pickup": false
+  }
+]

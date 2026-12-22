@@ -174,6 +174,15 @@ def latest_pay_no():
     return v
 
 
+def count_event(event_no):
+    c = pymysql.connect(**DB)
+    with c.cursor() as cur:
+        cur.execute("SELECT COUNT(*) FROM event_log WHERE event_no=%s", (event_no,))
+        v = cur.fetchone()[0]
+    c.close()
+    return v
+
+
 def orders_of(pay_no):
     c = pymysql.connect(**DB)
     with c.cursor() as cur:
@@ -222,6 +231,11 @@ def main():
     #    （这条链路的意义：前端重试、刷新、双发都不该把漏斗灌成两倍）
     run_track("report", "--type", "page_view", "--session", sid,
               "--event-no", "EV-DEMO-DUP-0001", "--source", "search")
+    # 光"没报错"不算幂等：得查库确认只入了一条（同号报两次 ≠ 两条）
+    n = count_event("EV-DEMO-DUP-0001")
+    if n != 1:
+        raise SystemExit(f"埋点不幂等：同一个 event_no 报了两次，库里却有 {n} 条")
+    print(f"  ✔ 同号重报两次，event_log 里仍是 {n} 条（唯一索引 + INSERT IGNORE）")
     run_track("report", "--type", "page_view", "--session", sid,
               "--event-no", "EV-DEMO-DUP-0001", "--source", "search")
 

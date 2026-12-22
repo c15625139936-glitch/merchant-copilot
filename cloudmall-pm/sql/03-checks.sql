@@ -635,10 +635,13 @@ SELECT '=== R29 业务单必须被埋点覆盖：每张已支付单都要有一�
 -- 这是"业务 → 埋点"方向，R9 管的是反方向（事件指向的单据必须存在）。
 -- 两个方向都要守：只守反向，数据干净但漏斗缺格；只守正向，漏斗完整但事件可能是假的。
 -- 典型漏法：支付走的是老接口、回调里没埋点、或者埋点代码在 try 里被吞了。
+-- 判据刻意用 status（与 B2 同口径），不用 paid_at：paid_at 只有 pay_order 会写，
+-- 拿它当"已支付"的定义等于"只有走过 pay_order 的单才算数"——而 pay_order 正是
+-- 写埋点的那段代码。环路自证，打点被删了这条也不会红。
 SELECT p.pay_no AS `支付单`, p.total_amount AS `金额`, p.paid_at AS `支付时间`,
        p.status AS `支付单状态`
 FROM payment_order p
-WHERE p.paid_at IS NOT NULL
+WHERE p.status IN ('PAID', 'PARTIAL_REFUND', 'REFUNDED')
   AND NOT EXISTS (SELECT 1 FROM event_log e
                   WHERE e.event_type = 'pay_success' AND e.biz_no = p.pay_no);
 
@@ -665,12 +668,14 @@ HAVING COUNT(*) > 1;
 
 SELECT '=== B19 业务→埋点覆盖率：付了钱的单，有多少留下了事件 ===' AS dashboard;
 SELECT
-  (SELECT COUNT(*) FROM payment_order WHERE paid_at IS NOT NULL)                AS `已支付单`,
+  (SELECT COUNT(*) FROM payment_order
+    WHERE status IN ('PAID', 'PARTIAL_REFUND', 'REFUNDED'))                     AS `已支付单`,
   (SELECT COUNT(DISTINCT biz_no) FROM event_log
     WHERE event_type = 'pay_success' AND biz_no IS NOT NULL)                    AS `有支付事件`,
   ROUND(100 * (SELECT COUNT(DISTINCT biz_no) FROM event_log
                 WHERE event_type = 'pay_success' AND biz_no IS NOT NULL)
-        / NULLIF((SELECT COUNT(*) FROM payment_order WHERE paid_at IS NOT NULL), 0), 2) AS `覆盖率%`,
+        / NULLIF((SELECT COUNT(*) FROM payment_order
+                  WHERE status IN ('PAID', 'PARTIAL_REFUND', 'REFUNDED')), 0), 2) AS `覆盖率%`,
   (SELECT COUNT(*) FROM event_log WHERE event_type = 'order_submit')             AS `下单事件`,
   (SELECT COUNT(*) FROM event_log WHERE event_type = 'pay_success')              AS `支付事件`,
   (SELECT COUNT(*) FROM event_log WHERE session_id LIKE 'SYN%')                  AS `合成会话事件`;

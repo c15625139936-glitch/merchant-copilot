@@ -114,6 +114,14 @@ async function renderBoard() {
       h += `<div class="muted" style="margin-top:8px">unknown 里是谁写的（SERVER=后端链路，CLIENT=前端丢了 utm）</div>`;
       h += d.unknown_why.map(r => `<div class="row"><span>${r.kind}</span><span>${r.pays} 单 · ¥${fmt(r.amount||0)}</span></div>`).join("");
     }
+    if ((d.session_link||[]).length) {
+      // M21：这一行替掉了原来那个"支付埋点覆盖率 100%"——那个数是同义反复。
+      const sl = d.session_link, tot = sl.reduce((s, r) => s + Number(r.amount || 0), 0);
+      const cl = sl.find(r => r.kind === "CLIENT") || { pays: 0, amount: 0 };
+      h += `<div class="muted" style="margin-top:10px">支付会话来路（CLIENT=记着前端会话 · BIZ_FALLBACK=只有兜底会话）</div>`;
+      h += sl.map(r => `<div class="row"><span>${r.kind}</span><span>${r.pays} 单 · ¥${fmt(r.amount||0)}</span></div>`).join("");
+      h += `<div class="row"><span>真实可归因 GMV</span><span><b class="ok">¥${fmt(cl.amount||0)}</b> · ${pct(cl.amount||0, tot)}%</span></div>`;
+    }
     el.innerHTML = h;
   } catch (e) {
     el.innerHTML = `<div class="empty">看板加载失败：${e.message}</div>`;

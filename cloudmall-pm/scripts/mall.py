@@ -254,6 +254,11 @@ def _track_biz(event_type, biz_no, session_id=None, member_id=None, sku_id=None,
     # 归因到 unknown 的成交必须能说清是哪一类（R37），否则"没有来源"就只是个黑洞。
     props = dict(props or {})
     props.setdefault("channel_kind", "SERVER")
+    # M21：link_kind 标记"这条事件有没有追到一个真实的浏览会话"。
+    #   CLIENT       = 会话由前端给（S<...>），能接回"逛→加购→下单"那条链
+    #   BIZ_FALLBACK = 后端兜底的 S-BIZ-<单号>，孤立会话，没有落地页
+    # 这三个字是 B26 的口径来源：金额按它一堆一堆分开，"这钱能不能追到人"才有答案。
+    props.setdefault("link_kind", "BIZ_FALLBACK" if sess.startswith("S-BIZ-") else "CLIENT")
     try:
         c = conn()
         try:
@@ -328,8 +333,11 @@ def place_order(items, member, points=0, idem=False, request_id=None,
             return {"blocked": True, "pay_no": dup[0], "total": str(total), "reason": "idem_120s"}
 
         pay_no = no("P")
-        cur.execute("INSERT INTO payment_order (pay_no, member_id, total_amount, status) VALUES (%s,%s,%s,'INIT')",
-                    (pay_no, member, total))
+        # M21：会话跟着支付单一起落库。以前只有事件里有会话，于是"这笔钱是谁下的"
+        # 只能事后从 order_submit 反查——反查是猜，落库是记。
+        cur.execute("""INSERT INTO payment_order (pay_no, member_id, total_amount, status, session_id)
+                       VALUES (%s,%s,%s,'INIT',%s)""",
+                    (pay_no, member, total, session_id))
         pay_id = cur.lastrowid
         split = "SPLIT" if len(r["shops"]) > 1 else "SINGLE"
 
@@ -417,11 +425,11 @@ def pay_order(pay_no):
     c = conn()
     try:
         cur = c.cursor()
-        cur.execute("SELECT id,total_amount,status,member_id FROM payment_order WHERE pay_no=%s FOR UPDATE", (pay_no,))
+        cur.execute("SELECT id,total_amount,status,member_id,session_id FROM payment_order WHERE pay_no=%s FOR UPDATE", (pay_no,))
         p = cur.fetchone()
         if not p or p[2] != "INIT":
             raise SystemExit("支付单不存在或状态不是 INIT")
-        pid, amount, member_id = p[0], p[1], p[3]
+        pid, amount, member_id, sess = p[0], p[1], p[3], p[4]
         cur.execute("UPDATE payment_order SET status='PAID', paid_at=NOW(), wx_transaction_id=%s WHERE id=%s",
                     (no("WX"), pid))
         cur.execute("SELECT id,order_no,merchant_id,promo_amount,pay_amount FROM `order` WHERE payment_order_id=%s", (pid,))
@@ -440,23 +448,11 @@ def pay_order(pay_no):
                            VALUES (%s,%s,%s,%s,'SUBSIDY','PLATFORM','OUT',%s)""",
                         (pay_no + f"-SUB-{mid}", oid, pid, mid, plat_disc))
         c.commit()
-        # 业务打点：支付成功。会话优先继承下单事件的会话——这样才能把
-        # "逛 → 加购 → 下单 → 支付"连成一条链；查不到就退化成 S-BIZ。
+        # 业务打点：支付成功。会话直接取支付单上记的那个（M21），不再事后从
+        # order_submit 反查——反查得到的是"下单那一刻的会话"，看着一样，但它是猜的：
+        # order_submit 一旦丢了（补单、重放、老接口），反查就悄悄退化成 S-BIZ，
+        # 而"它退化了"这件事在 B14 里完全看不出来（B14 那时永远 100%）。
         order_nos = [r[1] for r in rows]
-        sess = None
-        try:
-            c2 = conn()
-            try:
-                with c2.cursor() as cur2:
-                    ph = ",".join(["%s"] * len(order_nos))
-                    cur2.execute("SELECT session_id FROM event_log WHERE event_type='order_submit'"
-                                 " AND biz_no IN (" + ph + ") ORDER BY id LIMIT 1", tuple(order_nos))
-                    row = cur2.fetchone()
-                    sess = row[0] if row else None
-            finally:
-                c2.close()
-        except Exception:
-            sess = None
         _track_biz("pay_success", pay_no, session_id=sess, member_id=member_id,
                    sku_id=None, page="pay",
                    props={"amount": str(amount), "orders": len(order_nos)})
@@ -680,19 +676,20 @@ def cmd_refund(args):
         # 业务打点：售后退款（M18）。规矩与支付完全一样——commit 之后写、
         # 事件号从售后单号派生（EV-REFUND_APPLY-<as_no>）、会话继承下单会话。
         # 不埋这一条，漏斗就只有"买"没有"退"，退款率永远只能从订单表反推。
+        # M21：会话改从「订单 → 支付单」这条链上取，不再反查 order_submit。
+        # 这里是同一段反查代码的第二处（第一处在 pay_order）——同一个坏习惯
+        # 会在第二个地方原样复发，所以修的时候要顺手全局搜一遍。
         sess, mid_member = None, None
         try:
             c2 = conn()
             try:
                 with c2.cursor() as cur2:
-                    cur2.execute("""SELECT session_id FROM event_log
-                                    WHERE event_type='order_submit' AND biz_no=%s
-                                    ORDER BY id LIMIT 1""", (args.order_no,))
+                    cur2.execute("""SELECT p.session_id, o.member_id
+                                    FROM `order` o
+                                    LEFT JOIN payment_order p ON p.id = o.payment_order_id
+                                    WHERE o.id=%s""", (oid,))
                     row = cur2.fetchone()
-                    sess = row[0] if row else None
-                    cur2.execute("SELECT member_id FROM `order` WHERE id=%s", (oid,))
-                    m = cur2.fetchone()
-                    mid_member = m[0] if m else None
+                    sess, mid_member = (row[0], row[1]) if row else (None, None)
             finally:
                 c2.close()
         except Exception:

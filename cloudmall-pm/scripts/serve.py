@@ -339,9 +339,9 @@ def _num(v):
 
 
 def api_board():
-    """看板接口（M19）：把命令行里那几张关键看板搬到页面上。
+    """看板接口（M19 建、M20/M21 扩）：把命令行里那几张关键看板搬到页面上。
 
-    只挑"能指导动作"的六个，不做全量 B1–B23——页面是给商家看的，
+    只挑"能指导动作"的七个，不做全量 B1–B26——页面是给商家看的，
     不是给数据同学做报表的。每个指标都带口径字段，避免"数字对但含义错"。
     """
     gmv = _one("""SELECT
@@ -395,12 +395,22 @@ def api_board():
                       LEFT JOIN (SELECT order_id, SUM(amount) AS got FROM after_sale
                                  WHERE status<>'REJECTED' GROUP BY order_id) r ON r.order_id=o.id
                       WHERE o.status='PARTIAL_REFUND'""")
+    # M21：这张表替代了原来那个"埋点覆盖率 100%"。覆盖率是同义反复（事件号从单号拼出来，
+    # join 自己跟自己必然成功）；来路才是真问题——钱有没有记着是从哪个会话产生的。
+    session_link = _many("""SELECT CASE WHEN p.session_id IS NULL OR p.session_id LIKE 'S-BIZ-%'
+                                     THEN 'BIZ_FALLBACK' ELSE 'CLIENT' END AS kind,
+                                  COUNT(*) AS pays,
+                                  ROUND(SUM(p.total_amount),2) AS amount
+                           FROM payment_order p
+                           WHERE p.status IN ('PAID','PARTIAL_REFUND','REFUNDED')
+                           GROUP BY kind ORDER BY amount DESC""")
     return {
         "as_types": [{k: _num(v) for k, v in r.items()} for r in as_types],
         "partial": {k: _num(v) for k, v in (partial or {}).items()},
         "gmv": {k: _num(v) for k, v in gmv.items()},
         "funnel": {k: int(_num(v) or 0) for k, v in (funnel or {}).items()},
         "cover": {k: int(_num(v) or 0) for k, v in (cover or {}).items()},
+        "session_link": [{k: _num(v) for k, v in r.items()} for r in session_link],
         "channel": [{k: _num(v) for k, v in r.items()} for r in channel],
         "unknown_why": [{k: _num(v) for k, v in r.items()} for r in unknown_why],
         "after_sale": {k: _num(v) for k, v in (slog or {}).items()},

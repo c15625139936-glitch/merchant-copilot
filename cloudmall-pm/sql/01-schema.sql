@@ -160,6 +160,9 @@ CREATE TABLE payment_order (
   id             INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,
   pay_no         VARCHAR(32) NOT NULL,
   member_id      INT UNSIGNED NOT NULL,
+  session_id     VARCHAR(64)  DEFAULT NULL
+                 COMMENT 'M21：这张单从哪个浏览会话产生。NULL=后端链路下单（无前端埋点），
+                          不是"忘了填"——B26 按它把钱分成 CLIENT / BIZ_FALLBACK 两堆',
   total_amount   DECIMAL(10,2) NOT NULL COMMENT '本次支付总金额 = 各子订单 pay_amount 之和',
   status         ENUM('INIT','PAID','CLOSED','REFUNDED','PARTIAL_REFUND') NOT NULL DEFAULT 'INIT',
   channel        VARCHAR(16) NOT NULL DEFAULT 'WXPAY',
@@ -167,7 +170,8 @@ CREATE TABLE payment_order (
   paid_at        DATETIME DEFAULT NULL,
   created_at     DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uk_pay_no (pay_no),
-  KEY idx_member (member_id)
+  KEY idx_member (member_id),
+  KEY idx_session (session_id)
 ) COMMENT='支付单：合单支付的载体';
 
 -- ------------------------------------------------------------

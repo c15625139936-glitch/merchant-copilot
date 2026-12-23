@@ -33,12 +33,13 @@ cloudmall-pm/
 │   ├── 05-交付流程与质量红线.md        10 阶段 / 7 红线 → SQL / 纪要模板 / 变更管控
 │   ├── 06-PRD模板与示例.md            五块模板 + 一个真需求（退款分摊）
 │   └── 07-UAT验收与问题跟踪.md         5 步自验 / UAT 四步 / P0-P3 / 跟踪表
-├── docs/23-看板怎么读.md           # 21 个看板里哪 6 个该天天看、每个数字怎么读、五个最常见误读
+├── docs/23-看板怎么读.md           # 22 个看板里哪 6 个该天天看、每个数字怎么读、五个最常见误读
+├── docs/24-数据可信度.md           # 把「覆盖率 100%」拆成「能追到人的 17.7%」：会话链落库、B26、R41/R42
 ├── docs/12-轮次总结/               # M10–M20 每轮一张总结模板（事实我给，理解你写）
 ├── sql/
 │   ├── 01-schema.sql                20 张核心表
 │   ├── 02-seed.sql                  3 可营业商家 + 10 商品 + 5 促销 + 3 会员
-│   ├── 03-checks.sql                R1–R40 共 47 条断言 + B1–B25 看板（137 条语句）
+│   ├── 03-checks.sql                R1–R42 共 49 条断言 + B1–B26 看板（143 条语句）
 │   ├── 08-events.sql                埋点表 event_log（第 21 张）
 │   ├── 09-events-funnel.sql         B10–B14：PV/UV、跳出率、漏斗、渠道归因
 │   ├── 10-idempotency.sql           幂等凭证 order_request（M12，第 22 张）
@@ -129,7 +130,7 @@ cloudmall-pm/
 5. **优惠必须分摊到行**，因为退款是按行退的；分摊要**尾差归位**，因为一分钱对不上财务就挂。
 6. **GMV 有三个口径**：下单看吸引力、成交看转化、实收看质量。
 7. **履约看 P50/P90 不看平均**，否则极端单被摊平。
-8. **8 条质量红线必须能跑**：抓不到人为篡改的红线是摆设（R1–R40 共 47 条断言，含 R6a/b/c/d、R8b 整单售后维度，R9/R10 的埋点勾稽与漏斗完整性，R25–R28 的支付回调四条，R29–R34 的"业务↔埋点"双向覆盖与归因守恒，R35/R36 的售后状态机白名单（按 type 分叉）与 done_at 一致性，R38–R40 的"换货不许走资金"与"全退才叫 REFUNDED"）。
+8. **8 条质量红线必须能跑**：抓不到人为篡改的红线是摆设（R1–R40 共 47 条断言，含 R6a/b/c/d、R8b 整单售后维度，R9/R10 的埋点勾稽与漏斗完整性，R25–R28 的支付回调四条，R29–R34 的"业务↔埋点"双向覆盖与归因守恒，R35/R36 的售后状态机白名单（按 type 分叉）与 done_at 一致性，R38–R40 的"换货不许走资金"与"全退才叫 REFUNDED"，R41/R42 的"兜底会话不许有前端行为"与"来路守恒"）。
 
 ### 定版数字（2026-12-23 干净库重放，`check` 全绿，M17 口径）
 
@@ -152,7 +153,8 @@ cloudmall-pm/
 | **B11 漏斗** | 120 → 76 → 16 → **1 → 1** | ④⑤ 由真实下单/支付产生（M17 前是造出来的） |
 | B11+ 逐步转化 | 63.33 / 21.05 / 6.25 / 100.00 / 5.83% | 相邻两级相除 |
 | B13 渠道 | search 38 会话（0 支付）/ cps_taobao 25 / direct 23（1 支付，4.35%）/ cps_weibo 20 / share 14 / `unknown` 7（6 支付，85.71%） | `unknown` = 没有前端埋点的成交（后端直接写的事件），M18 起不再塞进 `direct`——否则 direct 的转化率会被来路不明的成交抬高 |
-| **B14 埋点可信域** | 7 / 7 / **100%** | 支付会话 7，全部能勾稽真单 |
+| **B14 埋点可信域** | 7 / 7 / **100%** | 支付会话 7，全部能勾稽真单。**M21 起降级为参考**：事件号从单号派生，join 自己跟自己必然成功，这个 100% 是同义反复——真判据换成 B26 |
+| **B26 支付会话来路** | `CLIENT` 1 张 **207.00（17.70%）** / `BIZ_FALLBACK` 6 张 962.40（82.30%） | 依据 `payment_order.session_id`：记着前端会话才算能追到人，只剩兜底会话的钱只能进 unknown；R42 守它与 B21 的 unknown 一分不差。**此两行是 M21 重放前按 B21 推导的预期值**（`--session` 只下过 1 单），重放后按实测刷新 |
 | **B19 业务→埋点覆盖率** | 7 / 7 / 100%，下单事件 10、支付事件 7 | 下单事件按**子订单**计（平台单拆 3），支付事件按**支付单**计，两者不可直接相除 |
 | **B20 售后埋点覆盖率** | 已完成售后 4 / 有退款事件 4 / 100% | 退款也走 `cmd_refund`，所以 `refund_apply` 一条不落 |
 | **B21 渠道成交额** | 只有 2 行：`unknown` 6 张 962.40（82.30%）与 `direct` 1 张 207.00（17.70%） | `unknown` 是"不知道谁带来的钱"，必须单列；R34 守它加总等于已支付单总额 |
@@ -198,7 +200,7 @@ python3 scripts/mall.py events                   # B10–B14
 
 ---
 
-## 八、缺口实战进度（M10–M20）
+## 八、缺口实战进度（M10–M21）
 
 路线图与每轮难点见 **`docs/10-缺口实战路线图.md`**；已完成轮的原理讲义见对应 `docs/`。
 
@@ -213,6 +215,7 @@ python3 scripts/mall.py events                   # B10–B14
 | M18 | 退款埋点 + 渠道成交额 | ✅ 完成 | `refund_apply` 由 `cmd_refund` 在 commit 后写；R9 认识 `after_sale_no`；新增 R33/B20（售后埋点）与 B21/R34（渠道成交额与归因守恒）；无来源会话归 `unknown` + R32 |
 | M19 | 售后状态机 + unknown 拆解 + 前端看板 | ✅ 完成 | `after_sale` 从"一步 DONE"改成 `APPLY→AUDITING→APPROVED→REFUNDING→DONE` 五步（`sql/16-after-sale.sql` 记日志，`mall.AS_TRANSITIONS` 是白名单）；`unknown` 按 `props.channel_kind` 拆 SERVER/CLIENT；新增 R35/R36/R37 与 B22（退款时长 P50/P90）/B23；`serve.py` 加 `/api/board`，`web/mall.html` 加经营看板 |
 | M20 | 三类售后做全 + 部分退款拆状态 | ✅ 完成 | `sql/17-after-sale-branches.sql`：`after_sale_exchange`（换货去向）+ `order.status` 补 `PARTIAL_REFUND`；`AS_TRANSITIONS` 按 type 分叉（换货不经 `REFUNDING`）；`cmd_refund --type {REFUND_ONLY,RETURN_REFUND,EXCHANGE}`；新增 R38（换货不得有退款流水）/R39（REFUNDED 必须全行退满）/R40（PARTIAL_REFUND 必须真退过）与 B24（三类分布）/B25（剩余可退）；R35 升级为按 type 判 |
+| M21 | 数据可信度（会话链落库 + unknown 上锁） | ✅ 完成 | `payment_order.session_id` 记住支付单属于哪个浏览会话；`pay_order` 不再事后反查 `order_submit`；`props.link_kind` 区分 CLIENT/BIZ_FALLBACK；新增 B26（来路三分）与 R41（兜底会话不许有前端行为）/R42（来路守恒：没前端会话的钱 = B21 的 unknown）；讲义 `docs/24` |
 | M17 | 埋点 ↔ 业务事件接通（业务自己打点） | ✅ 完成 | `_track_biz` 在 commit 后写入 `order_submit`/`pay_success`；`synth` 只造"逛"；断言 R29–R31 + B19；讲义 `docs/19` |
 | M16 | 支付协议仿真 + 进件状态机 | ✅ 完成 | `mch.py demo`（含 1 次驳回重提）+ `paygate.py demo`（4 种回调只有 1 种入账）；断言 R22–R28 |
 

@@ -896,3 +896,60 @@ FROM `order` o
 LEFT JOIN (SELECT order_id, SUM(amount) AS got FROM after_sale
            WHERE status <> 'REJECTED' GROUP BY order_id) r ON r.order_id = o.id
 WHERE o.status = 'PARTIAL_REFUND';
+
+
+-- ============================================================
+-- M21 · 数据可信度：把"100%"拆成"能追到人的"和"只有兜底的"
+-- ============================================================
+
+SELECT '=== B26 支付会话来路：这些钱里有几笔真能追到一个人 ===' AS dashboard;
+-- B14 一直显示 100%，但那个 100% 是同义反复：pay_success 的 session_id 和 biz_no
+-- 都是从同一个 pay_no 拼出来的（S-BIZ-<pay_no>），join 键自己跟自己。
+-- 它证明的是"字符串接得上字符串"，不是"这笔钱追得到谁"。
+-- 真正的判据只有一条：**这张支付单上有没有记着一个前端会话**。
+--   CLIENT       = 有 → 能接回"逛→加购→下单"，渠道/漏斗/人群都算得动
+--   BIZ_FALLBACK = 没有 → 事件挂在孤立会话上，金额只能进 unknown
+-- 所以这张表不叫"覆盖率"，叫"来路"：它给的是一个诚实的比例，不是一个满分。
+SELECT CASE WHEN p.session_id IS NULL OR p.session_id LIKE 'S-BIZ-%'
+                 THEN 'BIZ_FALLBACK' ELSE 'CLIENT' END                 AS `来路`,
+       COUNT(*)                                                     AS `支付单`,
+       ROUND(SUM(p.total_amount), 2)                                 AS `金额`,
+       ROUND(100 * SUM(p.total_amount)
+             / NULLIF((SELECT SUM(p2.total_amount) FROM payment_order p2
+                        WHERE p2.status IN ('PAID','PARTIAL_REFUND','REFUNDED')), 0), 2) AS `占比%`
+FROM payment_order p
+WHERE p.status IN ('PAID', 'PARTIAL_REFUND', 'REFUNDED')
+GROUP BY `来路`
+ORDER BY `金额` DESC;
+
+SELECT '=== R41 兜底会话只能装业务事件：S-BIZ-* 里不许有前端行为 ===' AS red_line;
+-- 比 R32 更硬的一条。R32 说的是"unknown 不许有落地页"，留了个缝：
+-- 兜底会话如果被前端误用（把 S-BIZ 当 session_id 传进来），它依然算 unknown、
+-- 依然没有 page_view，R32 不会红——但那条链上的加购、结算全被吞进了"系统单"。
+-- 这里直接按会话名前缀判：兜底会话只有一件事该发生，就是业务打点那一条。
+SELECT f.session_id AS `会话`, f.first_source AS `来源`,
+       f.has_pv AS `有落地页`, f.has_iv AS `看过详情`,
+       f.has_cart AS `有加购`, f.has_checkout AS `有结算`, f.has_order AS `有下单`
+FROM v_funnel_session f
+WHERE f.session_id LIKE 'S-BIZ-%'
+  AND (f.has_pv + f.has_iv + f.has_cart + f.has_checkout) > 0;
+
+SELECT '=== R42 来路守恒：没前端会话的钱，必须正好等于 B21 的 unknown ===' AS red_line;
+-- 两张看板说的是同一件事，必须能对上：
+--   左边 = 支付单上"没记前端会话"的已支付金额（B26 的 BIZ_FALLBACK）
+--   右边 = 事件归因到 unknown 的金额（B21 的那一行）
+-- 对不上只有两种可能，两种都是 bug：
+--   左 > 右 → 有笔钱没有支付事件，从 B21 里漏掉了（R29 的漏法）；
+--   左 < 右 → 有个 unknown 会话并不是兜底会话，它挂了真实成交却没有来源（前端丢了 utm）。
+-- 这条断言等于给"unknown 到底是谁"上了锁：以后它涨了，一定是钱真从后端来的，
+-- 不是前端把参数丢了。只判断不展示：差 0 时返回空。
+SELECT ROUND(
+         (SELECT COALESCE(SUM(p.total_amount), 0) FROM payment_order p
+           WHERE p.status IN ('PAID','PARTIAL_REFUND','REFUNDED')
+             AND (p.session_id IS NULL OR p.session_id LIKE 'S-BIZ-%'))
+       - (SELECT COALESCE(SUM(p.total_amount), 0) FROM event_log e
+            JOIN payment_order p ON p.pay_no = e.biz_no
+            JOIN v_funnel_session f ON f.session_id = e.session_id
+           WHERE e.event_type = 'pay_success' AND f.first_source = 'unknown'), 2) AS `差额`
+FROM (SELECT 1 AS x) z
+HAVING `差额` <> 0;

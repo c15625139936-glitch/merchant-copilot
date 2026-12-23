@@ -352,8 +352,16 @@ def api_board():
         (SELECT ROUND(COALESCE(SUM(amount),0),2) FROM after_sale WHERE status='DONE') AS refund_amt""")
     paid, total = int(gmv.get("paid_cnt") or 0), int(gmv.get("pay_cnt") or 0)
     gmv["pay_rate"] = round(100.0 * paid / total, 2) if total else 0.0
-    funnel = _one("""SELECT SUM(has_pv) a, SUM(has_iv) b, SUM(has_cart) c,
-                            SUM(has_order) d, SUM(has_paid) e FROM v_funnel_session""")
+    # 漏斗必须和 B11 同口径：每一级都要求"前面几级都做过"（AND 连乘），
+    # 不能只是各阶段的裸计数——"有下单事件的会话"里有一堆是从没落地页的后端会话，
+    # 裸计数会让 ①121 → ④8 看起来像"落地了 121 个、8 个下单"，其实分母不是同一批人。
+    funnel = _one("""SELECT
+        SUM(has_pv) AS a,
+        SUM(has_pv AND has_iv) AS b,
+        SUM(has_pv AND has_iv AND has_cart) AS c,
+        SUM(has_pv AND has_iv AND has_cart AND has_order) AS d,
+        SUM(has_pv AND has_iv AND has_cart AND has_order AND has_paid) AS e
+        FROM v_funnel_session""")
     cover = _one("""SELECT
         (SELECT COUNT(*) FROM payment_order WHERE status IN ('PAID','PARTIAL_REFUND','REFUNDED')) AS paid_orders,
         (SELECT COUNT(DISTINCT biz_no) FROM event_log WHERE event_type='pay_success' AND biz_no IS NOT NULL) AS with_event""")

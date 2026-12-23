@@ -129,7 +129,8 @@ def cmd_init(args):
     for f in ("01-schema.sql", "02-seed.sql", "08-events.sql",
               "10-idempotency.sql", "11-groupbuy.sql",
               "12-cps.sql", "13-reconcile.sql",
-              "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql", "17-after-sale-branches.sql"):
+              "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql", "17-after-sale-branches.sql",
+              "18-event-open.sql"):
         _run_sql_file(f, strict=True)
         print(f"✔ {f}")
     print("数据库 cloudmall 就绪")
@@ -863,6 +864,7 @@ def cmd_check(args):
     _run_sql_file("15-paygate.sql", strict=True)
     _run_sql_file("16-after-sale.sql", strict=True)
     _run_sql_file("17-after-sale-branches.sql", strict=True)
+    _run_sql_file("18-event-open.sql", strict=True)
     _run_sql_file("03-checks.sql")
 
 

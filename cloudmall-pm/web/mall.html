@@ -172,11 +172,14 @@ let paidOrder = null;
 
 // ---------- 埋点：前端唯一该做的事就是"如实上报发生了什么" ----------
 function track(type, extra = {}) {
+  // 上报失败必须出声。M22.1 的教训：event_type 还是 ENUM 时，pay_click 被 MySQL 拒收，
+  // 接口回 500，而这个 catch 把错误吞了 —— 页面一切正常，库里一条都没有。
   fetch(API + "/api/track", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(Object.assign({ type, session_id: SID, source: SRC, device: "pc",
       member: curMember() }, extra)),
-  }).catch(() => {});
+  }).then(r => { if (!r.ok) r.text().then(t => console.warn("[track] 被拒 " + type + "：" + t)); })
+    .catch(e => console.warn("[track] 上报失败 " + type + "：", e));
 }
 
 function curMember() { return Number(document.getElementById("member").value || 1); }

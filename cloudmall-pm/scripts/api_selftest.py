@@ -223,6 +223,22 @@ def main():
         check("⑧ 前端写的 pay_success 被拒", rejected and leaked == 0,
               "返回被拒 / 落库 %s 条（%s）" % (leaked, msg[:50]))
 
+        # ⑧+ 闸不能误伤：该放的要真放进去。
+        # 只测"拒"不测"放"，就会出现 M22.1 那个事故——白名单放行了 pay_click，
+        # 但 event_type 还是 ENUM，MySQL 报 1265，pay_click 一条都没落库。
+        # 这条用例盯的是"合法事件必须能进来"，不是"入口能拒"。
+        SELF_SID2 = "S-SELFTRACK-2"
+        ok2 = post("/api/track", {"type": "pay_click", "session_id": SELF_SID2, "page": "pay"})
+        c = mall.conn()
+        with c.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM event_log WHERE session_id=%s AND event_type='pay_click'",
+                        (SELF_SID2,))
+            kept = cur.fetchone()[0]
+            cur.execute("DELETE FROM event_log WHERE session_id IN (%s,%s)", (SELF_SID, SELF_SID2))
+        c.commit(); c.close()
+        check("⑧+ 前端写的 pay_click 放行", ok2.get("ok") is True and kept == 1,
+              "落库 %s 条（%s）" % (kept, str(ok2)[:60]))
+
     finally:
         srv.shutdown()
         n = cleanup(pay_nos)

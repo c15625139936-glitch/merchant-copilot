@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS event_log (
   event_no    VARCHAR(40) NOT NULL COMMENT '幂等键：同一次上报只入一条',
   session_id  VARCHAR(40) NOT NULL COMMENT '会话ID，前端生成，30 分钟过期',
   member_id   INT UNSIGNED DEFAULT NULL COMMENT '未登录为空',
-  event_type  ENUM('page_view','item_view','add_cart','checkout','order_submit','pay_success','pay_fail','refund_apply')
+  event_type  VARCHAR(32) NOT NULL   -- 开放集合：加事件不该改表（M22.1 事故后从 ENUM 改）
               NOT NULL,
   page        VARCHAR(32) DEFAULT NULL COMMENT 'list/detail/cart/order/pay',
   sku_id      INT UNSIGNED DEFAULT NULL,

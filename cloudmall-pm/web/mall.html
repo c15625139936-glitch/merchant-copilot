@@ -30,6 +30,7 @@
   th{color:var(--dim);font-weight:500}
   td.n,th.n{text-align:right}
   .row{display:flex;justify-content:space-between;gap:10px;padding:4px 0}
+  .sub{margin:10px 0 2px;font-size:12px;color:#8a93a6;letter-spacing:.02em}
   .total{font-size:19px;color:var(--ok);font-weight:700}
   .muted{color:var(--dim);font-size:12px}
   .box{margin-top:10px;padding:10px;border-radius:8px;border:1px solid var(--line);background:#11161c;font-size:13px;white-space:pre-wrap;word-break:break-all}
@@ -113,7 +114,13 @@ async function renderBoard() {
     const pp = d.paypage || {};
     if (pp.arrived) {
       const rate = (Number(pp.gave_up) / Number(pp.arrived) * 100);
-      h += `<div class="row"><span>支付页放弃（到达 ${pp.arrived} / 付掉 ${pp.paid}${pp.arrived < 30 ? " · 样本不足" : ""}）</span><span>${rate.toFixed(2)}%</span></div>`;
+      h += `<div class="row"><span>支付页三结局（到达 ${pp.arrived}：成功 ${pp.paid} / 通道失败 ${pp.failed || 0} / 真放弃 ${pp.gave_up || 0}${pp.arrived < 30 ? " · 样本不足" : ""}）</span><span>真放弃 ${rate.toFixed(2)}%</span></div>`;
+    }
+    // M24：快照趋势。第一行没有"上一行"，Δ 一定显示 "—"，别读成 0。
+    const tr = d.trend || [];
+    if (tr.length) {
+      h += `<div class="sub">快照趋势（最近 ${tr.length} 个时点 · Δ 是与上一行的差）</div>`;
+      h += tr.map(x => `<div class="row"><span>&nbsp;&nbsp;${x.at}</span><span>¥${fmt(x.gmv)} ${x.delta === null ? "—" : (x.delta > 0 ? "+" : "") + fmt(x.delta)} · 已支付 ${x.paid_cnt}</span></div>`).join("");
     }
     h += `<div class="row"><span>支付埋点覆盖率</span><span>${pct(c.with_event||0, c.paid_orders||0)}%（${c.with_event||0}/${c.paid_orders||0}）</span></div>`;
     h += `<div class="row"><span>已退款 / 平均到账时长</span><span>¥${fmt(g.refund_amt||0)} · ${(d.after_sale||{}).avg_hours||0} 小时（${(d.after_sale||{}).done||0} 单）</span></div>`;
@@ -291,7 +298,12 @@ async function doPay(payNo) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ pay_no: payNo }),
   })).json();
-  if (r.error) { renderPay(payNo, r.error); return; }
+  // M24：发起支付失败（通道报错/超时/限额）——这是**同一步的第三种结局**，
+  // 必须单独上报。否则 B28 会把它和"用户自己关掉"混成同一个 0。
+  if (r.error) {
+    track("pay_fail_click", { page: "pay", biz_no: payNo, props: { reason: String(r.error).slice(0, 60) } });
+    renderPay(payNo, r.error); return;
+  }
   // M22：原来这里上报 pay_success——那是**错的两种错法叠在一起**：
   //   ① 语义错：这一刻只是"点了去支付"，支付还没成功（真成功由回调写）；
   //   ② 口径错：它和后端 _track_biz 写的 EV-PAY-SUCCESS-<单号> 撞成两条，

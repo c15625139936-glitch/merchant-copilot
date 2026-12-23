@@ -23,6 +23,10 @@ SELECT
   -- **业务结果**（钱到了）。两者之间那段才是"支付页放弃"发生的地方——
   -- 只有 5 格漏斗的时候，放弃的人根本不在漏斗里，你只看得见"下单→支付 100%"这种假象。
   MAX(event_type = 'pay_click')       AS has_pay_click,
+  -- M24：同一个决策点的第三种结局。pay_click=点了、pay_fail_click=点了但通道报错、
+  -- pay_success=到了。**失败不是漏斗的一级**（它不是"前进"），所以它只进 B28 的分结局，
+  -- 不进 B11 的格数 —— 见 docs/28 第三节。
+  MAX(event_type = 'pay_fail_click')  AS has_pay_fail,
   MAX(event_type = 'pay_success')     AS has_paid,
   -- M18：无来源的会话不再算成 direct。COALESCE(source,'direct') 会把后端直接写的事件
   -- （S-BIZ-<pay_no>，压根没有前端）也算成"用户直接访问"，于是 direct 的转化率被
@@ -118,17 +122,36 @@ FROM event_log e
 LEFT JOIN payment_order p ON p.pay_no = e.biz_no AND p.paid_at IS NOT NULL
 WHERE e.event_type = 'pay_success';
 
-SELECT '=== B28 支付页放弃率：到了支付页又没付的人（分母只含真实浏览器会话）===' AS dashboard;
+SELECT '=== B28 支付页三结局：到了支付页的人，成功 / 通道失败 / 真放弃 ===' AS dashboard;
+-- M24：原来只有"放弃"一个 0，把"点了但渠道报错（卡住）"和"自己关掉了"混成了同一个数。
+-- 这两种的处置完全相反：前者查通道（签名/超时/限额），后者优化体验（金额/方式/信任）。
 -- 口径三个坑，写在这块看板自己身上：
 --   1) 分母是"有 pay_click 的会话"，不是"有下单的会话"。后者数字更大更好看，但没意义。
 --   2) 它只覆盖 CLIENT（浏览器）那一部分。脚本造的 8 张单压根没有 pay_click，
 --      所以这里的 % **不能**拿去和 B2 的支付成功率比 —— 分母不同、读者不同。
 --   3) 样本 < 30 时这行只能当"管道通了"的证据，不能当"用户行为"的结论。
+--   4) 三种结局之和必须 = 到达数（R45 守）。有一条落不进任何一格的会话，就说明
+--      有人既没成功也没失败也没"纯放弃"——那只可能是事件写漏了。
 SELECT
   COUNT(*)                                                        AS `到达支付页会话`,
   SUM(has_pay_click AND has_paid)                                 AS `其中支付成功`,
-  SUM(has_pay_click AND NOT has_paid)                             AS `支付页放弃`,
-  ROUND(100 * SUM(has_pay_click AND NOT has_paid) / NULLIF(COUNT(*), 0), 2) AS `放弃率%`,
+  SUM(has_pay_click AND has_pay_fail AND NOT has_paid)            AS `通道失败`,
+  SUM(has_pay_click AND NOT has_paid AND NOT has_pay_fail)        AS `真放弃`,
+  ROUND(100 * SUM(has_pay_click AND NOT has_paid) / NULLIF(COUNT(*), 0), 2) AS `未支付率%`,
   CASE WHEN COUNT(*) < 30 THEN '样本不足，只看管道' ELSE '可看趋势' END AS `读法`
 FROM v_funnel_session
 WHERE has_pay_click;
+
+SELECT '=== B29 快照趋势：最近 10 个数据时点，成交额自己在动吗 ===' AS dashboard;
+-- 每行都是"当时算出来的数"。Δ = 与上一行（时间更早的那行）的差。
+-- 第一行没有上一行，Δ 一定是 NULL —— 别把它读成 0。
+SELECT DATE_FORMAT(s.snap_at, '%m-%d %H:%i')  AS `数据时点`,
+       s.gmv                                  AS `成交额`,
+       ROUND(s.gmv - LAG(s.gmv) OVER (ORDER BY s.snap_at), 2) AS `Δ成交额`,
+       s.paid_cnt                             AS `已支付单`,
+       s.f_e                                  AS `⑤去支付`,
+       s.f_f                                  AS `⑥支付`,
+       s.real_gmv                             AS `真实可归因`
+FROM board_snapshot s
+ORDER BY s.snap_at DESC
+LIMIT 10;

@@ -10,7 +10,7 @@ CREATE DATABASE IF NOT EXISTS cloudmall
   DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
 USE cloudmall;
 
-DROP TABLE IF EXISTS invoice_request, points_log, fund_flow, settlement,
+DROP TABLE IF EXISTS board_snapshot, invoice_request, points_log, fund_flow, settlement,
   after_sale, shipment, order_status_log, order_item, `order`, payment_order,
   user_coupon, coupon_template, promotion, cart_item, sku, product,
   page_schema, shop, merchant, `member`;

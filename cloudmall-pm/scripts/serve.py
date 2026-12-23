@@ -356,6 +356,43 @@ def _num(v):
     return float(v) if isinstance(v, Decimal) else v
 
 
+def _snap(gmv, traffic, funnel, paypage, session_link, channel):
+    """M24：把看板这一屏的结果落一行快照。
+
+    三个刻意的选择（写在这里，因为半年后只会看到这张表）：
+      1) 按分钟去重：同一分钟重复刷新只更新时间戳那行的值，不追加。
+         一请求一行会让快照表比业务表长得快，而且趋势是一堆重复点。
+      2) 只落结果，不落 SQL、不落明细。快照一旦能反推明细，它就会被当成第二个数据源。
+      3) 六格整组落。只落 f_f 的话，回头问「当时是下单少还是支付页漏」就永远答不出。
+    """
+    real_gmv = sum(float(r.get("amount") or 0) for r in session_link if r.get("kind") == "CLIENT")
+    unknown_gmv = sum(float(r.get("amount") or 0) for r in channel if r.get("source") == "unknown")
+    snap_at = datetime.now().strftime("%Y-%m-%d %H:%M:00")
+    c = mall.conn()
+    try:
+        with c.cursor() as cur:
+            cur.execute("""
+                INSERT INTO board_snapshot
+                  (snap_at, gmv, pay_cnt, paid_cnt, pv, uv,
+                   f_a, f_b, f_c, f_d, f_e, f_f, real_gmv, unknown_gmv)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                ON DUPLICATE KEY UPDATE
+                  gmv=VALUES(gmv), pay_cnt=VALUES(pay_cnt), paid_cnt=VALUES(paid_cnt),
+                  pv=VALUES(pv), uv=VALUES(uv), f_a=VALUES(f_a), f_b=VALUES(f_b),
+                  f_c=VALUES(f_c), f_d=VALUES(f_d), f_e=VALUES(f_e), f_f=VALUES(f_f),
+                  real_gmv=VALUES(real_gmv), unknown_gmv=VALUES(unknown_gmv)""",
+                (snap_at,
+                 float(gmv.get("deal") or 0), int(gmv.get("pay_cnt") or 0), int(gmv.get("paid_cnt") or 0),
+                 int((traffic or {}).get("pv") or 0), int((traffic or {}).get("uv") or 0),
+                 int((funnel or {}).get("a") or 0), int((funnel or {}).get("b") or 0),
+                 int((funnel or {}).get("c") or 0), int((funnel or {}).get("d") or 0),
+                 int((funnel or {}).get("e") or 0), int((funnel or {}).get("f") or 0),
+                 round(real_gmv, 2), round(unknown_gmv, 2)))
+        c.commit()
+    finally:
+        c.close()
+
+
 def api_board():
     """看板接口（M19 建、M20/M21 扩）：把命令行里那几张关键看板搬到页面上。
 
@@ -390,7 +427,8 @@ def api_board():
     paypage = _one("""SELECT
         COUNT(*) AS arrived,
         SUM(has_pay_click AND has_paid) AS paid,
-        SUM(has_pay_click AND NOT has_paid) AS gave_up
+        SUM(has_pay_click AND has_pay_fail AND NOT has_paid) AS failed,
+        SUM(has_pay_click AND NOT has_paid AND NOT has_pay_fail) AS gave_up
         FROM v_funnel_session WHERE has_pay_click""")
     cover = _one("""SELECT
         (SELECT COUNT(*) FROM payment_order WHERE status IN ('PAID','PARTIAL_REFUND','REFUNDED')) AS paid_orders,
@@ -443,8 +481,19 @@ def api_board():
                             (SELECT COUNT(*) FROM `order`)        AS orders,
                             (SELECT COUNT(*) FROM event_log)      AS events,
                             (SELECT COUNT(*) FROM sku)            AS sku""")
+    traffic = _one("""SELECT COUNT(*) AS pv, COUNT(DISTINCT session_id) AS uv
+                        FROM event_log WHERE event_type='page_view'""")
+    # M24：把这一屏的数落一行快照（按分钟去重）。趋势从此有了"昨天那个点"。
+    # 落库失败**不吞**：静默的快照等于没有快照，而"以为有历史"比"没有历史"更危险。
+    _snap(gmv, traffic, funnel, paypage, session_link, channel)
+    # 注意：这条没有 args，走的是"不传第二参"分支，所以日期格式里用单个 %（不是 %%）。
+    trend = _many("""SELECT DATE_FORMAT(snap_at, '%H:%i') AS at, gmv,
+                           ROUND(gmv - LAG(gmv) OVER (ORDER BY snap_at), 2) AS delta,
+                           paid_cnt, f_e, f_f
+                    FROM board_snapshot ORDER BY snap_at DESC LIMIT 6""")
     return {
         "meta": meta or {},
+        "trend": [{k: _num(v) for k, v in r.items()} for r in trend],
         "counts": {k: int(_num(v) or 0) for k, v in (counts or {}).items()},
         "as_types": [{k: _num(v) for k, v in r.items()} for r in as_types],
         "partial": {k: _num(v) for k, v in (partial or {}).items()},
@@ -498,7 +547,7 @@ def main():
     _ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql",
                 "12-cps.sql", "13-reconcile.sql",
                 "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql", "17-after-sale-branches.sql",
-                "18-event-open.sql")
+                "18-event-open.sql", "19-board-snapshot.sql")
     if not os.path.exists(WEB):
         raise SystemExit(f"页面文件不存在：{WEB}")
 

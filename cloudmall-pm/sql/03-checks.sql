@@ -1007,3 +1007,25 @@ SELECT f.session_id AS `会话`, f.first_source AS `来源`,
        f.has_order AS `有下单`, f.has_pay_click AS `有去支付`, f.has_paid AS `有支付`
 FROM v_funnel_session f
 WHERE f.has_pay_click AND NOT f.has_order;
+
+SELECT '=== R45 支付页三结局必须闭合：成功 + 通道失败 + 真放弃 = 到达 ===' AS red_line;
+-- M24 的判据。B28 把"未支付"拆成两格之后，多了一个新的失败模式：
+-- 某条会话有 pay_click，但既没有 pay_success 也没有 pay_fail_click —— 它落在"真放弃"格里，
+-- 看上去很正常，其实可能只是**失败事件没写**（前端 catch 吞了、或通道超时没回写）。
+-- 单看 SQL 分不出来，所以这条断言换一个角度：**失败事件必须挂在有 pay_click 的会话上**，
+-- 顺序不能反（没人能"没点就去支付"然后失败）。
+SELECT f.session_id AS `会话`, f.first_source AS `来源`,
+       f.has_pay_click AS `有去支付`, f.has_pay_fail AS `有通道失败`, f.has_paid AS `有支付`
+FROM v_funnel_session f
+WHERE f.has_pay_fail AND NOT f.has_pay_click;
+
+SELECT '=== R46 快照不许带着坏漏斗进历史：同一行内六格必须单调 ===' AS red_line;
+-- 快照是一旦落库就"永远对":之后你改了视图、改了判据,历史行不会自己变。
+-- 所以最该在写入这一刻守住的是**它自洽**——六格必须逐级不增,金额必须非负。
+-- 否则半年后有人拿这条历史去画趋势,画出来的是一条不可能存在的曲线,而没人能证明它错。
+SELECT s.id AS `快照ID`, DATE_FORMAT(s.snap_at, '%m-%d %H:%i') AS `时点`,
+       s.f_a, s.f_b, s.f_c, s.f_d, s.f_e, s.f_f, s.gmv
+FROM board_snapshot s
+WHERE NOT (s.f_a >= s.f_b AND s.f_b >= s.f_c AND s.f_c >= s.f_d
+           AND s.f_d >= s.f_e AND s.f_e >= s.f_f)
+   OR s.gmv < 0 OR s.real_gmv < 0 OR s.unknown_gmv < 0;

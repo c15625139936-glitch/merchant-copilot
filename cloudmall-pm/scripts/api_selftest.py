@@ -210,6 +210,15 @@ def main():
         check("⑦² 漏斗六格齐全", all(k in fn for k in "abcdef"),
               "六格 = " + "→".join(str(fn.get(k, "缺")) for k in "abcdef"))
 
+        # ⑦³ 快照真的落了（M24）。看板每算一屏就该留一行历史——
+        # 少了这一行 B29 永远是空表，而空表在页面上看起来只是"还没数据"，不像 bug。
+        c = mall.conn()
+        with c.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM board_snapshot")
+            snaps = cur.fetchone()[0]
+        c.close()
+        check("⑦³ 看板快照已落库", snaps >= 1, "board_snapshot %s 行" % snaps)
+
         # ⑧ 漏斗末两格不许前端写（M22）——规矩写在入口，不只写在断言里
         # 背景：M21 之后用户在页面上手点一单，前端多报了一条 pay_success，
         # 同一张支付单两条事件，B21 的 SUM 把 87 元算了两遍。R30 早就在守这件事，

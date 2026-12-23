@@ -204,6 +204,12 @@ def main():
         check("⑦+ 来路分堆不空", len(sl) >= 1 if paid_cnt else True,
               "已支付 %s 张，分成 %s" % (paid_cnt, detail))
 
+        # ⑦² 漏斗必须有六格（M23）。少一格不会报错，只会静默少算一级——
+        # 所以断言"键在不在"，不靠人眼数。
+        fn = d.get("funnel") or {}
+        check("⑦² 漏斗六格齐全", all(k in fn for k in "abcdef"),
+              "六格 = " + "→".join(str(fn.get(k, "缺")) for k in "abcdef"))
+
         # ⑧ 漏斗末两格不许前端写（M22）——规矩写在入口，不只写在断言里
         # 背景：M21 之后用户在页面上手点一单，前端多报了一条 pay_success，
         # 同一张支付单两条事件，B21 的 SUM 把 87 元算了两遍。R30 早就在守这件事，

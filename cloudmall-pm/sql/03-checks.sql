@@ -996,3 +996,14 @@ SELECT ROUND(
            WHERE o.paid_at IS NOT NULL), 2) AS `差额`
 FROM (SELECT 1 AS x) z
 HAVING `差额` <> 0;
+
+SELECT '=== R44 支付页必须先有订单：不许"没下单就点了去支付" ===' AS red_line;
+-- M23 把 pay_click 接进漏斗第 ⑤ 格。漏斗能成立的前提是"每一级都包含前一级"：
+-- 点了去支付却从来没有下单事件，说明两种可能，都该红：
+--   ① 前端把 pay_click 报在了下单之前（顺序反了，漏斗会凭空多出人）；
+--   ② 下单事件丢了（R10 的另一种形态：那一段会话是断的）。
+-- 判据：任何会话不允许出现 has_pay_click 而 has_order 为假。
+SELECT f.session_id AS `会话`, f.first_source AS `来源`,
+       f.has_order AS `有下单`, f.has_pay_click AS `有去支付`, f.has_paid AS `有支付`
+FROM v_funnel_session f
+WHERE f.has_pay_click AND NOT f.has_order;

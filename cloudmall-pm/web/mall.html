@@ -108,7 +108,13 @@ async function renderBoard() {
       + `${m.db || "?"}@${m.host || "?"}:${m.port || "?"} · 数据时点 <b>${m.at || "?"}</b>`
       + ` · 支付单 ${cn.payment_order ?? 0} / 订单 ${cn.orders ?? 0} / 事件 ${cn.events ?? 0} / SKU ${cn.sku ?? 0}</div>`;
     h += `<div class="row"><span>成交额 / 支付成功率</span><span><b class="ok">¥${fmt(g.deal||0)}</b> · ${g.pay_rate||0}%（${g.paid_cnt||0}/${g.pay_cnt||0}）</span></div>`;
-    h += `<div class="row"><span>漏斗（访问→详情→加购→下单→支付）</span><span>${f.a||0} → ${f.b||0} → ${f.c||0} → ${f.d||0} → ${f.e||0}</span></div>`;
+    h += `<div class="row"><span>漏斗（访问→详情→加购→下单→去支付→支付）</span><span>${f.a||0} → ${f.b||0} → ${f.c||0} → ${f.d||0} → ${f.e||0} → ${f.f||0}</span></div>`;
+    // B28：分母只有 pay_click 的会话（真实浏览器）。样本不足时明说，不装成结论。
+    const pp = d.paypage || {};
+    if (pp.arrived) {
+      const rate = (Number(pp.gave_up) / Number(pp.arrived) * 100);
+      h += `<div class="row"><span>支付页放弃（到达 ${pp.arrived} / 付掉 ${pp.paid}${pp.arrived < 30 ? " · 样本不足" : ""}）</span><span>${rate.toFixed(2)}%</span></div>`;
+    }
     h += `<div class="row"><span>支付埋点覆盖率</span><span>${pct(c.with_event||0, c.paid_orders||0)}%（${c.with_event||0}/${c.paid_orders||0}）</span></div>`;
     h += `<div class="row"><span>已退款 / 平均到账时长</span><span>¥${fmt(g.refund_amt||0)} · ${(d.after_sale||{}).avg_hours||0} 小时（${(d.after_sale||{}).done||0} 单）</span></div>`;
     if ((d.as_types||[]).length) {

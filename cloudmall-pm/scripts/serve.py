@@ -382,8 +382,16 @@ def api_board():
         SUM(has_pv AND has_iv) AS b,
         SUM(has_pv AND has_iv AND has_cart) AS c,
         SUM(has_pv AND has_iv AND has_cart AND has_order) AS d,
-        SUM(has_pv AND has_iv AND has_cart AND has_order AND has_paid) AS e
+        SUM(has_pv AND has_iv AND has_cart AND has_order AND has_pay_click) AS e,
+        SUM(has_pv AND has_iv AND has_cart AND has_order AND has_pay_click AND has_paid) AS f
         FROM v_funnel_session""")
+    # M23：B28 支付页放弃率。分母只含"真的点过支付页"的会话（pay_click），
+    # 绝不能用"下单会话数"顶替——那个分母更大、更好看，但没有意义。
+    paypage = _one("""SELECT
+        COUNT(*) AS arrived,
+        SUM(has_pay_click AND has_paid) AS paid,
+        SUM(has_pay_click AND NOT has_paid) AS gave_up
+        FROM v_funnel_session WHERE has_pay_click""")
     cover = _one("""SELECT
         (SELECT COUNT(*) FROM payment_order WHERE status IN ('PAID','PARTIAL_REFUND','REFUNDED')) AS paid_orders,
         (SELECT COUNT(DISTINCT biz_no) FROM event_log WHERE event_type='pay_success' AND biz_no IS NOT NULL) AS with_event""")
@@ -442,6 +450,7 @@ def api_board():
         "partial": {k: _num(v) for k, v in (partial or {}).items()},
         "gmv": {k: _num(v) for k, v in gmv.items()},
         "funnel": {k: int(_num(v) or 0) for k, v in (funnel or {}).items()},
+        "paypage": {k: _num(v) for k, v in (paypage or {}).items()},
         "cover": {k: int(_num(v) or 0) for k, v in (cover or {}).items()},
         "session_link": [{k: _num(v) for k, v in r.items()} for r in session_link],
         "channel": [{k: _num(v) for k, v in r.items()} for r in channel],

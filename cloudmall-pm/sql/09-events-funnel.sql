@@ -19,6 +19,10 @@ SELECT
   MAX(event_type = 'add_cart')        AS has_cart,
   MAX(event_type = 'checkout')        AS has_checkout,
   MAX(event_type = 'order_submit')    AS has_order,
+  -- M23：多加一格"去支付"。pay_click 是**用户行为**（点了按钮），pay_success 是
+  -- **业务结果**（钱到了）。两者之间那段才是"支付页放弃"发生的地方——
+  -- 只有 5 格漏斗的时候，放弃的人根本不在漏斗里，你只看得见"下单→支付 100%"这种假象。
+  MAX(event_type = 'pay_click')       AS has_pay_click,
   MAX(event_type = 'pay_success')     AS has_paid,
   -- M18：无来源的会话不再算成 direct。COALESCE(source,'direct') 会把后端直接写的事件
   -- （S-BIZ-<pay_no>，压根没有前端）也算成"用户直接访问"，于是 direct 的转化率被
@@ -51,14 +55,15 @@ FROM (
   GROUP BY session_id
 ) t;
 
-SELECT '=== B11 漏斗：每级都是"前面全做过"的会话数（单调，绝不会后面比前面大）===' AS dashboard;
+SELECT '=== B11 漏斗：每级都是"前面全做过"的会话数（六格，绝不后面比前面大）===' AS dashboard;
 
 SELECT
   SUM(has_pv)                                                  AS `① 落地`,
   SUM(has_pv AND has_iv)                                       AS `② 看详情`,
   SUM(has_pv AND has_iv AND has_cart)                          AS `③ 加购`,
   SUM(has_pv AND has_iv AND has_cart AND has_order)            AS `④ 下单`,
-  SUM(has_pv AND has_iv AND has_cart AND has_order AND has_paid) AS `⑤ 支付`
+  SUM(has_pv AND has_iv AND has_cart AND has_order AND has_pay_click) AS `⑤ 去支付`,
+  SUM(has_pv AND has_iv AND has_cart AND has_order AND has_pay_click AND has_paid) AS `⑥ 支付`
 FROM v_funnel_session;
 
 SELECT '=== B11+ 逐步转化率：相邻两级相除（不是每级都除首级）===' AS dashboard;
@@ -68,8 +73,10 @@ SELECT
   ROUND(100 * SUM(has_pv AND has_iv AND has_cart) / NULLIF(SUM(has_pv AND has_iv), 0), 2)           AS `详情→加购%`,
   ROUND(100 * SUM(has_pv AND has_iv AND has_cart AND has_order)
         / NULLIF(SUM(has_pv AND has_iv AND has_cart), 0), 2)                                        AS `加购→下单%`,
-  ROUND(100 * SUM(has_pv AND has_iv AND has_cart AND has_order AND has_paid)
-        / NULLIF(SUM(has_pv AND has_iv AND has_cart AND has_order), 0), 2)                          AS `下单→支付%`,
+  ROUND(100 * SUM(has_pv AND has_iv AND has_cart AND has_order AND has_pay_click)
+        / NULLIF(SUM(has_pv AND has_iv AND has_cart AND has_order), 0), 2)                          AS `下单→支付页%`,
+  ROUND(100 * SUM(has_pv AND has_iv AND has_cart AND has_order AND has_pay_click AND has_paid)
+        / NULLIF(SUM(has_pv AND has_iv AND has_cart AND has_order AND has_pay_click), 0), 2)        AS `支付页→支付%`,
   ROUND(100 * SUM(has_paid) / NULLIF(SUM(has_pv), 0), 2)                                            AS `整体转化%`
 FROM v_funnel_session;
 
@@ -110,3 +117,18 @@ SELECT
 FROM event_log e
 LEFT JOIN payment_order p ON p.pay_no = e.biz_no AND p.paid_at IS NOT NULL
 WHERE e.event_type = 'pay_success';
+
+SELECT '=== B28 支付页放弃率：到了支付页又没付的人（分母只含真实浏览器会话）===' AS dashboard;
+-- 口径三个坑，写在这块看板自己身上：
+--   1) 分母是"有 pay_click 的会话"，不是"有下单的会话"。后者数字更大更好看，但没意义。
+--   2) 它只覆盖 CLIENT（浏览器）那一部分。脚本造的 8 张单压根没有 pay_click，
+--      所以这里的 % **不能**拿去和 B2 的支付成功率比 —— 分母不同、读者不同。
+--   3) 样本 < 30 时这行只能当"管道通了"的证据，不能当"用户行为"的结论。
+SELECT
+  COUNT(*)                                                        AS `到达支付页会话`,
+  SUM(has_pay_click AND has_paid)                                 AS `其中支付成功`,
+  SUM(has_pay_click AND NOT has_paid)                             AS `支付页放弃`,
+  ROUND(100 * SUM(has_pay_click AND NOT has_paid) / NULLIF(COUNT(*), 0), 2) AS `放弃率%`,
+  CASE WHEN COUNT(*) < 30 THEN '样本不足，只看管道' ELSE '可看趋势' END AS `读法`
+FROM v_funnel_session
+WHERE has_pay_click;

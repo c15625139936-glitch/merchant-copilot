@@ -39,11 +39,12 @@ cloudmall-pm/
 ├── docs/27-去支付那一格.md         # 漏斗从 5 格到 6 格：pay_click 接进第 ⑤ 格、B28 支付页放弃率、R44 保单调
 ├── docs/28-三结局与快照.md         # pay_fail_click 拆出「通道失败」、board_snapshot 落历史、B29 趋势、R45/R46
 ├── docs/29-会话是一种定义.md       # SID 改 30 分钟滑窗、B30 双口径（人/单）、R47 会话跨度；CI 抓到 1052 分钟的 fixture 错
-├── docs/12-轮次总结/               # M10–M20 每轮一张总结模板（事实我给，理解你写）
+├── docs/30-库存也是一种定义.md     # stock_flow 流水、期初快照+幂等、B31 逐 SKU 拆解、R48 差额必须 0
+├── docs/12-轮次总结/               # M10–M26 每轮一张总结模板（事实我给，理解你写）
 ├── sql/
 │   ├── 01-schema.sql                20 张核心表
 │   ├── 02-seed.sql                  3 可营业商家 + 10 商品 + 5 促销 + 3 会员
-│   ├── 03-checks.sql                R1–R47 共 54 条断言 + B1–B30 看板（155 条语句）
+│   ├── 03-checks.sql                R1–R48 共 55 条断言 + B1–B31 看板（159 条语句）
 │   ├── 08-events.sql                埋点表 event_log（第 21 张）
 │   ├── 09-events-funnel.sql         B10–B14：PV/UV、跳出率、漏斗、渠道归因
 │   ├── 10-idempotency.sql           幂等凭证 order_request（M12，第 22 张）
@@ -204,7 +205,7 @@ python3 scripts/mall.py events                   # B10–B14
 
 ---
 
-## 八、缺口实战进度（M10–M25）
+## 八、缺口实战进度（M10–M26）
 
 路线图与每轮难点见 **`docs/10-缺口实战路线图.md`**；已完成轮的原理讲义见对应 `docs/`。
 
@@ -224,6 +225,7 @@ python3 scripts/mall.py events                   # B10–B14
 | M23 | 去支付那一格（漏斗 5 格 → 6 格） | ✅ 完成 | `v_funnel_session` 加 `has_pay_click`；B11 六格 + B28 支付页放弃率（分母只含 `pay_click`，样本 <30 标「只看管道」）；R44 保单调；`/api/board` 加 `paypage`；自测 ⑦² 六格键齐全；讲义 `docs/27` |
 | M24 | 三结局与快照（失败拆开 + 看板有历史） | ✅ 完成 | `pay_fail_click` 进视图；B28 扩成「成功/通道失败/真放弃」三结局；新表 `board_snapshot`（第 40 张，按分钟去重、只落结果、六格整组）；`/api/board` 落快照并返回 `trend`；B29 趋势 + Δ（LAG，首行 NULL 不是 0）；R45 顺序、R46 历史自洽；自测 ⑦³；讲义 `docs/28` |
 | M25 | 会话是一种定义（30 分钟滑窗 + 双口径） | ✅ 完成 | `web/mall.html` 的 `SID` 改成 30 分钟滑窗（存 `{id,ts}`，只在页面加载时决定换不换、页面内绝不换），`track()` 里 `touchSid()` 刷新 last-seen；B30 并排给出「会话数 / 单数」；R47 会话跨度 ≤ 31 分钟；`/api/board` 加 `dual`；`synth` 把被挑中的会话平移到 now−8min；讲义 `docs/29` |
+| M26 | 库存也是一种定义（流水 + 最后一条守恒） | ✅ 完成 | 新表 `stock_flow`（第 41 张，`IN/SOLD/BACK/CANCEL` + 带符号 `delta`）；期初 = seed 快照（`ref_no='SEED'`，按 SKU 幂等，老库升级不必重建）；`mall.py` 单入口 `_flow()`，三处变动（下单/退款/取消）同事务记账，`api_selftest.cleanup` 也记一笔；`01-schema` DROP 列表加 `stock_flow`；B31 逐 SKU 拆期初/已售/回补/取消/当前/差额、R48 `SUM(delta)=stock`；`/api/board` 加 `stock`，页面印库存守恒；讲义 `docs/30` |
 | M17 | 埋点 ↔ 业务事件接通（业务自己打点） | ✅ 完成 | `_track_biz` 在 commit 后写入 `order_submit`/`pay_success`；`synth` 只造"逛"；断言 R29–R31 + B19；讲义 `docs/19` |
 | M16 | 支付协议仿真 + 进件状态机 | ✅ 完成 | `mch.py demo`（含 1 次驳回重提）+ `paygate.py demo`（4 种回调只有 1 种入账）；断言 R22–R28 |
 

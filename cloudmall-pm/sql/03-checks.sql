@@ -150,19 +150,27 @@ WHERE t.`已退成功` + t.`处理中` > t.`订单实付` + 0.005;
 SELECT '=== R9 埋点勾稽：每条事件带的业务单号必须真实存在（防错报/伪造）===' AS red_line;
 -- 埋点最常见的两种脏：① 前端把订单号写错 ② 测试环境事件混进生产
 -- 判据不是"事件数对不对"，而是"事件指向的单据存不存在"，这条永远可判。
--- biz_no 语义不同：order_submit → order.order_no；pay_success → payment_order.pay_no。
+-- biz_no 语义不同：order_submit → order.order_no；pay_success → payment_order.pay_no；
+-- refund_apply → after_sale.after_sale_no（M18 起退款也埋点，所以这里必须认识它，
+-- 否则退款的埋点一上线就会被这条判成"指向不存在的单据"）。
 -- 支付单只判 paid_at 不为空：部分退款后 status 会变成 PARTIAL_REFUND，但那仍然是真支付。
 SELECT e.id AS `事件ID`, e.event_type AS `类型`, e.biz_no AS `业务单号`,
-       CASE WHEN e.event_type = 'pay_success'
-            THEN (SELECT COUNT(*) FROM payment_order p WHERE p.pay_no = e.biz_no AND p.paid_at IS NOT NULL)
-            ELSE (SELECT COUNT(*) FROM `order` o WHERE o.order_no = e.biz_no)
+       CASE e.event_type
+         WHEN 'pay_success' THEN (SELECT COUNT(*) FROM payment_order p
+                                   WHERE p.pay_no = e.biz_no AND p.paid_at IS NOT NULL)
+         WHEN 'refund_apply' THEN (SELECT COUNT(*) FROM after_sale a
+                                    WHERE a.after_sale_no = e.biz_no)
+         ELSE (SELECT COUNT(*) FROM `order` o WHERE o.order_no = e.biz_no)
        END AS `单据命中数`
 FROM event_log e
-WHERE e.event_type IN ('order_submit', 'pay_success')
+WHERE e.event_type IN ('order_submit', 'pay_success', 'refund_apply')
   AND e.biz_no IS NOT NULL
-  AND (CASE WHEN e.event_type = 'pay_success'
-            THEN (SELECT COUNT(*) FROM payment_order p WHERE p.pay_no = e.biz_no AND p.paid_at IS NOT NULL)
-            ELSE (SELECT COUNT(*) FROM `order` o WHERE o.order_no = e.biz_no)
+  AND (CASE e.event_type
+         WHEN 'pay_success' THEN (SELECT COUNT(*) FROM payment_order p
+                                   WHERE p.pay_no = e.biz_no AND p.paid_at IS NOT NULL)
+         WHEN 'refund_apply' THEN (SELECT COUNT(*) FROM after_sale a
+                                    WHERE a.after_sale_no = e.biz_no)
+         ELSE (SELECT COUNT(*) FROM `order` o WHERE o.order_no = e.biz_no)
        END) = 0;
 
 SELECT '=== R10 埋点漏斗完整：有支付事件的会话，必须先有下单事件 ===' AS red_line;
@@ -689,3 +697,56 @@ SELECT session_id AS `会话`, first_source AS `首次来源`, has_pv AS `有落
        has_paid AS `有支付`, started_at AS `开始时间`
 FROM v_funnel_session
 WHERE first_source = 'unknown' AND has_pv = 1;
+
+SELECT '=== R33 售后必须有埋点：每张已完成的售后单都要有一条 refund_apply ===' AS red_line;
+-- 与 R29 对称。退款是最容易漏埋点的一段：它常常由运营在后台点一下，
+-- 前端根本不经过，于是"退款率"只能用订单表反推，售后体验那条线永远看不见。
+-- 判据用 status='DONE'：处理中的售后单还没有结果，不该被判违规。
+SELECT a.after_sale_no AS `售后单`, a.amount AS `退款金额`,
+       a.type AS `类型`, a.done_at AS `完成时间`
+FROM after_sale a
+WHERE a.status = 'DONE'
+  AND NOT EXISTS (SELECT 1 FROM event_log e
+                  WHERE e.event_type = 'refund_apply' AND e.biz_no = a.after_sale_no);
+
+SELECT '=== B20 售后埋点覆盖率：退了钱的单，有多少留下了事件 ===' AS dashboard;
+SELECT
+  (SELECT COUNT(*) FROM after_sale WHERE status = 'DONE')                        AS `已完成售后`,
+  (SELECT COUNT(DISTINCT biz_no) FROM event_log
+    WHERE event_type = 'refund_apply' AND biz_no IS NOT NULL)                    AS `有退款事件`,
+  ROUND(100 * (SELECT COUNT(DISTINCT biz_no) FROM event_log
+                WHERE event_type = 'refund_apply' AND biz_no IS NOT NULL)
+        / NULLIF((SELECT COUNT(*) FROM after_sale WHERE status = 'DONE'), 0), 2) AS `覆盖率%`,
+  (SELECT ROUND(COALESCE(SUM(amount), 0), 2) FROM after_sale WHERE status = 'DONE') AS `退款金额`,
+  (SELECT COUNT(*) FROM event_log WHERE event_type = 'refund_apply')              AS `退款事件条数`;
+
+SELECT '=== B21 渠道成交额：归不到任何渠道的 GMV 有多少 ===' AS dashboard;
+-- 和 B13（按会话数看）互补：B13 回答"哪个渠道来的人多"，这里回答"钱从哪个渠道来"。
+-- unknown 那一行就是"这笔钱我们不知道是谁带来的"——不是零，是账上的一个洞，
+-- 所以必须单列，不能并进 direct（M18 之前的错法）。
+SELECT f.first_source                                              AS `来源`,
+       COUNT(DISTINCT e.biz_no)                                    AS `支付单`,
+       ROUND(SUM(p.total_amount), 2)                               AS `成交额`,
+       ROUND(100 * SUM(p.total_amount)
+             / NULLIF((SELECT SUM(p2.total_amount) FROM event_log e2
+                       JOIN payment_order p2 ON p2.pay_no = e2.biz_no
+                       WHERE e2.event_type = 'pay_success'), 0), 2)    AS `占比%`
+FROM event_log e
+JOIN payment_order p   ON p.pay_no = e.biz_no
+JOIN v_funnel_session f ON f.session_id = e.session_id
+WHERE e.event_type = 'pay_success'
+GROUP BY f.first_source
+ORDER BY `成交额` DESC;
+
+SELECT '=== R34 归因守恒：各渠道成交额之和必须等于已支付单总额（差 0）===' AS red_line;
+-- 这是 B21 的勾稽式：左边是"按渠道加起来的钱"，右边是"支付单上的钱"。
+-- 差一分就说明有一笔成交归不到渠道、或者被重复归因了。
+-- 只判断不展示：差额为 0 时返回空，红了才出现那一行。
+SELECT ROUND(
+         (SELECT COALESCE(SUM(p.total_amount), 0) FROM payment_order p
+           WHERE p.status IN ('PAID', 'PARTIAL_REFUND', 'REFUNDED'))
+       - (SELECT COALESCE(SUM(p.total_amount), 0) FROM event_log e
+            JOIN payment_order p ON p.pay_no = e.biz_no
+           WHERE e.event_type = 'pay_success'), 2) AS `差额`
+FROM (SELECT 1 AS x) z
+HAVING `差额` <> 0;

@@ -553,6 +553,29 @@ def cmd_refund(args):
         cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
                     (qty, qty, sku_id))
         c.commit()
+        # 业务打点：售后退款（M18）。规矩与支付完全一样——commit 之后写、
+        # 事件号从售后单号派生（EV-REFUND_APPLY-<as_no>）、会话继承下单会话。
+        # 不埋这一条，漏斗就只有"买"没有"退"，退款率永远只能从订单表反推。
+        sess, mid_member = None, None
+        try:
+            c2 = conn()
+            try:
+                with c2.cursor() as cur2:
+                    cur2.execute("""SELECT session_id FROM event_log
+                                    WHERE event_type='order_submit' AND biz_no=%s
+                                    ORDER BY id LIMIT 1""", (args.order_no,))
+                    row = cur2.fetchone()
+                    sess = row[0] if row else None
+                    cur2.execute("SELECT member_id FROM `order` WHERE id=%s", (oid,))
+                    m = cur2.fetchone()
+                    mid_member = m[0] if m else None
+            finally:
+                c2.close()
+        except Exception:
+            sess, mid_member = None, None
+        _track_biz("refund_apply", as_no, session_id=sess, member_id=mid_member,
+                   sku_id=sku_id, page="refund",
+                   props={"order_no": args.order_no, "amount": str(amount), "reason": args.reason})
         print(f"✔ 售后完成：{as_no}  退款 {amount}  库存回补 {qty} 件  SKU {sku_id}")
         if rev > 0:
             print(f"  佣金冲回 {rev}（该单佣金全额 {full_comm}，累计退款占实付 {(cum/money(order_pay)):.2%}）")

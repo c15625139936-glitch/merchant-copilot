@@ -206,7 +206,7 @@ def main():
 
         # ⑦² 漏斗必须有六格（M23）。少一格不会报错，只会静默少算一级——
         # 所以断言"键在不在"，不靠人眼数。
-        fn = d.get("funnel") or {}
+        fn = b.get("funnel") or {}
         check("⑦² 漏斗六格齐全", all(k in fn for k in "abcdef"),
               "六格 = " + "→".join(str(fn.get(k, "缺")) for k in "abcdef"))
 

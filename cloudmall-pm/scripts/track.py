@@ -159,6 +159,19 @@ def cmd_synth(a):
             if len(picked) < a.pick:
                 picked.append((sid, sku))
 
+        # M25：被挑中"接真实业务"的会话，必须落在**刚刚**。
+        # 不这么做的话，它会把 3 天前的浏览和今天的下单拼进同一个 session——
+        # R47 抓到的就是这种拼接（跨度 1052 分钟）：判据没错，是这个 fixture 错了。
+        # 做法是整段平移，保持会话内部相对顺序不变。
+        for sid, _sku in picked:
+            cur.execute("SELECT MIN(ts) FROM event_log WHERE session_id=%s", (sid,))
+            first = cur.fetchone()[0]
+            if first is None:
+                continue
+            delta = int((now - timedelta(minutes=8) - first).total_seconds())
+            cur.execute("UPDATE event_log SET ts = ts + INTERVAL %s SECOND WHERE session_id=%s",
+                        (delta, sid))
+
     c.close()
     print("✔ 合成 %d 个会话（前缀 SYN）、%d 条事件；其中 %d 个走到「结算」但没下单。"
           % (sessions, ev, checkout_sids))

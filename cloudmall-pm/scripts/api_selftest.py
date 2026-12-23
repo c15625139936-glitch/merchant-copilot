@@ -196,7 +196,7 @@ def main():
         g = (b or {}).get("gmv") or {}
         sl = b.get("session_link") or []
         detail = "、".join("%s=%s 张" % (r["kind"], r["pays"]) for r in sl) or "无已支付单"
-        check("⑦ 看板接口可用（ok:true）", b.get("ok") is not False,
+        check("⑦ 看板接口可用（ok:true）", b.get("ok") is True,
               "error=%r" % (b.get("error"),) if b.get("error") else "无报错")
         check("⑦+ 看板数与库一致", int(g.get("pay_cnt") or -1) == pay_cnt,
               "接口 %s / 库 %s" % (g.get("pay_cnt"), pay_cnt))

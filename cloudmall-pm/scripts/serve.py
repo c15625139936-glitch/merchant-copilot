@@ -491,7 +491,11 @@ def api_board():
                            ROUND(gmv - LAG(gmv) OVER (ORDER BY snap_at), 2) AS delta,
                            paid_cnt, f_e, f_f
                     FROM board_snapshot ORDER BY snap_at DESC LIMIT 6""")
+    # M24.2：全项目只有这个接口不返回 ok，是历史遗留的不一致。
+    # 后果很具体：客户端写 d["ok"] 直接 KeyError，断言只能退化成 `get("ok") is not False`
+    # ——"没有 ok"和"ok 为真"在代码里长得不一样，但读的人以为一样。
     return {
+        "ok": True,
         "meta": meta or {},
         "trend": [{k: _num(v) for k, v in r.items()} for r in trend],
         "counts": {k: int(_num(v) or 0) for k, v in (counts or {}).items()},

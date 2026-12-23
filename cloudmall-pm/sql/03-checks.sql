@@ -750,3 +750,73 @@ SELECT ROUND(
            WHERE e.event_type = 'pay_success'), 2) AS `差额`
 FROM (SELECT 1 AS x) z
 HAVING `差额` <> 0;
+
+SELECT '=== R35 售后迁移必须在白名单（日志里不许有野路子）===' AS red_line;
+-- 与 R23（进件迁移白名单）同一套思路：状态字段谁都能 UPDATE，
+-- 唯一能证明"只走了该走的路"的东西，是一条条日志。
+-- 白名单写两处（mall.AS_TRANSITIONS 和这里）是刻意的：
+-- 代码说"只能这样走"，断言说"你确实只这样走了"。
+SELECT l.after_sale_id AS `售后ID`, l.from_status AS `从`, l.to_status AS `到`,
+       l.operator AS `操作方`, l.ts AS `时间`
+FROM after_sale_log l
+WHERE NOT (
+      (l.from_status = 'NONE'      AND l.to_status = 'APPLY')      -- 出生那一行
+   OR (l.from_status = 'APPLY'     AND l.to_status IN ('AUDITING','CLOSED'))
+   OR (l.from_status = 'AUDITING'  AND l.to_status IN ('APPROVED','REJECTED'))
+   OR (l.from_status = 'APPROVED'  AND l.to_status IN ('RETURNING','REFUNDING'))
+   OR (l.from_status = 'RETURNING' AND l.to_status = 'REFUNDING')
+   OR (l.from_status = 'REFUNDING' AND l.to_status IN ('DONE','CLOSED'))
+);
+
+SELECT '=== R36 状态与完成时间必须一致（DONE 才有 done_at）===' AS red_line;
+-- 典型的"补数据"事故：为了让报表好看，手工 UPDATE done_at 却没改状态；
+-- 或者把状态改成 DONE 忘了写时间。两种都会让"退款时长"失真。
+SELECT a.after_sale_no AS `售后单`, a.status AS `状态`, a.done_at AS `完成时间`
+FROM after_sale a
+WHERE (a.status = 'DONE'  AND a.done_at IS NULL)
+   OR (a.status <> 'DONE' AND a.done_at IS NOT NULL);
+
+SELECT '=== R37 unknown 必须可解释：没有来源的支付事件要说清是哪一类 ===' AS red_line;
+-- M19 把 unknown 拆成 SERVER（后端链路写的）和 CLIENT（前端上报但 utm 丢了）。
+-- 如果某条支付事件既归不到渠道、又没写 channel_kind，那它就彻底不可解释了——
+-- 既不能算渠道功劳，也不能算产品缺陷，只能算数据黑洞。
+SELECT e.biz_no AS `支付单`, e.session_id AS `会话`,
+       COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.props, '$.channel_kind')), '缺失') AS `渠道类型`
+FROM event_log e
+JOIN v_funnel_session f ON f.session_id = e.session_id
+WHERE e.event_type = 'pay_success'
+  AND f.first_source = 'unknown'
+  AND JSON_EXTRACT(e.props, '$.channel_kind') IS NULL;
+
+SELECT '=== B22 售后时长：从申请到到账几小时（P50 / P90，不是平均）===' AS dashboard;
+-- 只有状态机才可能算出这个数。以前 INSERT 时直接 DONE，created_at 和 done_at 同一秒，
+-- 永远得 0——那不是"退得快"，是"没有过程"。
+SELECT COUNT(*)                                                       AS `已完成售后`,
+       ROUND(AVG(TIMESTAMPDIFF(MINUTE, a.created_at, a.done_at)) / 60, 2) AS `平均小时`,
+       ROUND(MAX(CASE WHEN p.rk = CEIL(p.n * 0.5)  THEN p.h END), 2)  AS `P50`,
+       ROUND(MAX(CASE WHEN p.rk = CEIL(p.n * 0.9)  THEN p.h END), 2)  AS `P90`
+FROM after_sale a
+JOIN (SELECT id, TIMESTAMPDIFF(MINUTE, created_at, done_at) / 60 AS h,
+             ROW_NUMBER() OVER (ORDER BY TIMESTAMPDIFF(MINUTE, created_at, done_at)) AS rk,
+             COUNT(*) OVER () AS n
+      FROM after_sale WHERE status = 'DONE') p ON p.id = a.id
+WHERE a.status = 'DONE';
+
+SELECT '=== B23 没有来源的成交，是哪一类（SERVER=后端链路 / CLIENT=前端丢了 utm）===' AS dashboard;
+-- B21 只告诉你 unknown 有多少钱，这里回答"这些钱为什么没有来源"。
+-- SERVER 是产品形态（拼团/分销/回调没有页面可挂），CLIENT 才是真缺陷（采集端弄丢了）。
+SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.props, '$.channel_kind')), '缺失') AS `写入方`,
+       COUNT(DISTINCT e.biz_no)                AS `支付单`,
+       ROUND(SUM(p.total_amount), 2)           AS `成交额`,
+       ROUND(100 * SUM(p.total_amount)
+             / NULLIF((SELECT SUM(p2.total_amount) FROM event_log e2
+                        JOIN payment_order p2 ON p2.pay_no = e2.biz_no
+                        JOIN v_funnel_session f2 ON f2.session_id = e2.session_id
+                       WHERE e2.event_type = 'pay_success'
+                         AND f2.first_source = 'unknown'), 0), 2) AS `占 unknown 的%`
+FROM event_log e
+JOIN payment_order p    ON p.pay_no = e.biz_no
+JOIN v_funnel_session f ON f.session_id = e.session_id
+WHERE e.event_type = 'pay_success' AND f.first_source = 'unknown'
+GROUP BY `写入方`
+ORDER BY `成交额` DESC;

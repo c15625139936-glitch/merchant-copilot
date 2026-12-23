@@ -99,7 +99,7 @@ def main():
     os.environ["CM_TRACK"] = "0"
     serve._ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql",
                       "12-cps.sql", "13-reconcile.sql",
-                      "14-mch-apply.sql", "15-paygate.sql")
+                      "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql")
     srv = ThreadingHTTPServer(("127.0.0.1", PORT), serve.Handler)
     th = threading.Thread(target=srv.serve_forever, daemon=True)
     th.start()

@@ -129,7 +129,7 @@ def cmd_init(args):
     for f in ("01-schema.sql", "02-seed.sql", "08-events.sql",
               "10-idempotency.sql", "11-groupbuy.sql",
               "12-cps.sql", "13-reconcile.sql",
-              "14-mch-apply.sql", "15-paygate.sql"):
+              "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql"):
         _run_sql_file(f, strict=True)
         print(f"✔ {f}")
     print("数据库 cloudmall 就绪")
@@ -185,6 +185,33 @@ def cmd_quote(args):
     c.close()
 
 
+# 售后状态机（M19）：只有这里列出来的迁移允许发生，R35 会扫 after_sale_log 对账。
+# 代码和断言写两份白名单是刻意的——代码说"只能这样走"，断言说"你确实只这样走了"。
+AS_TRANSITIONS = {
+    "APPLY":     ("AUDITING", "CLOSED"),
+    "AUDITING":  ("APPROVED", "REJECTED"),
+    "APPROVED":  ("RETURNING", "REFUNDING"),
+    "RETURNING": ("REFUNDING",),
+    "REFUNDING": ("DONE", "CLOSED"),
+    "REJECTED":  (),
+    "DONE":      (),
+    "CLOSED":    (),
+}
+
+
+def _as_move(cur, as_id, frm, to, operator, reason=None):
+    """推进售后状态：先查白名单，再改状态、写日志。任何一步不在白名单就整单回滚。"""
+    if to not in AS_TRANSITIONS.get(frm, ()):
+        raise SystemExit(f"售后状态不允许 {frm} → {to}（白名单里没有这条）")
+    cur.execute("UPDATE after_sale SET status=%s WHERE id=%s AND status=%s", (to, as_id, frm))
+    if cur.rowcount == 0:
+        # 乐观锁：别人先改了状态，这次就该失败（不是静默覆盖）
+        raise SystemExit(f"售后 {as_id} 当前状态不是 {frm}，迁移失败")
+    cur.execute("""INSERT INTO after_sale_log (after_sale_id, from_status, to_status, operator, reason)
+                   VALUES (%s,%s,%s,%s,%s)""", (as_id, frm, to, operator, reason))
+    return to
+
+
 def _track_biz(event_type, biz_no, session_id=None, member_id=None, sku_id=None,
                page=None, source=None, props=None):
     """业务侧打点：**业务动作真的发生了**才写这一条（M17）。
@@ -202,6 +229,10 @@ def _track_biz(event_type, biz_no, session_id=None, member_id=None, sku_id=None,
         return None
     event_no = "EV-%s-%s" % (event_type.upper(), biz_no)
     sess = session_id or ("S-BIZ-" + biz_no)
+    # channel_kind 标记"这条事件是谁写的"：SERVER=后端业务代码，CLIENT=前端上报。
+    # 归因到 unknown 的成交必须能说清是哪一类（R37），否则"没有来源"就只是个黑洞。
+    props = dict(props or {})
+    props.setdefault("channel_kind", "SERVER")
     try:
         c = conn()
         try:
@@ -210,7 +241,7 @@ def _track_biz(event_type, biz_no, session_id=None, member_id=None, sku_id=None,
                     (event_no, session_id, member_id, event_type, page, sku_id, biz_no, source, device, ts, props)
                     VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'pc',NOW(),%s)""",
                     (event_no, sess, member_id, event_type, page, sku_id, biz_no, source,
-                     json.dumps(props, ensure_ascii=False) if props else None))
+                     json.dumps(props, ensure_ascii=False)))
             c.commit()
         finally:
             c.close()
@@ -521,9 +552,21 @@ def cmd_refund(args):
             raise SystemExit(f"退款超限：该行实付 {money(line_pay)}，已退 {refunded}，本次 {amount} 超出 "
                              f"{money(refunded + amount - money(line_pay))}")
         as_no = no("A")
-        cur.execute("""INSERT INTO after_sale (after_sale_no,order_id,order_item_id,type,reason,amount,status,done_at)
-                       VALUES (%s,%s,%s,'REFUND_ONLY',%s,%s,'DONE',NOW())""",
+        # 建单落在 APPLY，然后一步一步走到 DONE（M19）。
+        # 以前一步 INSERT ... status='DONE' 就完事了——那时候只关心"钱退了没有"；
+        # 现在要回答"退了几天"，就必须留下过程。
+        cur.execute("""INSERT INTO after_sale (after_sale_no,order_id,order_item_id,type,reason,amount,status)
+                       VALUES (%s,%s,%s,'REFUND_ONLY',%s,%s,'APPLY')""",
                     (as_no, oid, iid, args.reason, amount))
+        cur.execute("SELECT id FROM after_sale WHERE after_sale_no=%s", (as_no,))
+        as_id = cur.fetchone()[0]
+        cur.execute("""INSERT INTO after_sale_log (after_sale_id, from_status, to_status, operator, reason)
+                       VALUES (%s,'NONE','APPLY','member',%s)""", (as_id, "用户申请退款"))
+        _as_move(cur, as_id, "APPLY", "AUDITING", "merchant", "受理售后申请")
+        _as_move(cur, as_id, "AUDITING", "APPROVED", "merchant", "同意退款")
+        _as_move(cur, as_id, "APPROVED", "REFUNDING", "system", "发起渠道退款")
+        _as_move(cur, as_id, "REFUNDING", "DONE", "system", "渠道退款到账")
+        cur.execute("UPDATE after_sale SET done_at=NOW() WHERE id=%s AND status='DONE'", (as_id,))
         cur.execute("UPDATE `order` SET status='REFUNDED' WHERE id=%s", (oid,))
         cur.execute("INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason) VALUES (%s,%s,'REFUNDED','system',%s)",
                     (oid, st, f"售后退款 {as_no}"))
@@ -732,6 +775,7 @@ def cmd_check(args):
     _run_sql_file("13-reconcile.sql", strict=True)
     _run_sql_file("14-mch-apply.sql", strict=True)
     _run_sql_file("15-paygate.sql", strict=True)
+    _run_sql_file("16-after-sale.sql", strict=True)
     _run_sql_file("03-checks.sql")
 
 

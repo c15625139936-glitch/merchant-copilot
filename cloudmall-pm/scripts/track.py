@@ -68,12 +68,16 @@ def ensure_table():
 
 def insert(cur, session_id, event_type, member_id=None, page=None, sku_id=None,
            biz_no=None, source=None, device="pc", ts=None, props=None, event_no=None):
+    # 前端上报一律 CLIENT（后端业务事件由 mall._track_biz 写成 SERVER）。
+    # 有了这个标记，B23 才能把"没有来源的成交"拆成"后端链路"和"前端丢了 utm"两类。
+    props = dict(props or {})
+    props.setdefault("channel_kind", "CLIENT")
     cur.execute("""INSERT IGNORE INTO event_log
         (event_no, session_id, member_id, event_type, page, sku_id, biz_no, source, device, ts, props)
         VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (event_no or rid("EV"), session_id, member_id, event_type, page, sku_id,
          biz_no, source, device, ts or datetime.now(),
-         json.dumps(props, ensure_ascii=False) if props else None))
+         json.dumps(props, ensure_ascii=False)))
 
 
 def cmd_report(a):

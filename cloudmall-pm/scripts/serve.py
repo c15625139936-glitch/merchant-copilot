@@ -193,6 +193,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(api_order(q.get("no", [""])[0]))
             if u.path == "/api/payment":
                 return self._send(api_payment(q.get("no", [""])[0]))
+            if u.path == "/api/board":
+                return self._send(api_board())
             if u.path == "/api/health":
                 return self._send({"ok": True, "pay_callback_delay": PAY_CALLBACK_DELAY})
             return self._err("not found", 404)
@@ -309,6 +311,82 @@ def api_pay(b):
             "note": f"{PAY_CALLBACK_DELAY} 秒后回调，请轮询 /api/payment?no=" + pay_no}
 
 
+def _one(sql, args=()):
+    c = mall.conn()
+    try:
+        with c.cursor() as cur:
+            cur.execute(sql, args)
+            row = cur.fetchone()
+            cols = [d[0] for d in cur.description]
+        return dict(zip(cols, row)) if row else {}
+    finally:
+        c.close()
+
+
+def _many(sql, args=()):
+    c = mall.conn()
+    try:
+        with c.cursor() as cur:
+            cur.execute(sql, args)
+            cols = [d[0] for d in cur.description]
+            return [dict(zip(cols, r)) for r in cur.fetchall()]
+    finally:
+        c.close()
+
+
+def _num(v):
+    return float(v) if isinstance(v, Decimal) else v
+
+
+def api_board():
+    """看板接口（M19）：把命令行里那几张关键看板搬到页面上。
+
+    只挑"能指导动作"的六个，不做全量 B1–B23——页面是给商家看的，
+    不是给数据同学做报表的。每个指标都带口径字段，避免"数字对但含义错"。
+    """
+    gmv = _one("""SELECT
+        (SELECT ROUND(COALESCE(SUM(pay_amount),0),2) FROM `order` WHERE paid_at IS NOT NULL) AS deal,
+        (SELECT COUNT(*) FROM `order`) AS orders,
+        (SELECT COUNT(*) FROM payment_order WHERE status IN ('PAID','PARTIAL_REFUND','REFUNDED')) AS paid_cnt,
+        (SELECT COUNT(*) FROM payment_order) AS pay_cnt,
+        (SELECT ROUND(COALESCE(SUM(amount),0),2) FROM after_sale WHERE status='DONE') AS refund_amt""")
+    paid, total = int(gmv.get("paid_cnt") or 0), int(gmv.get("pay_cnt") or 0)
+    gmv["pay_rate"] = round(100.0 * paid / total, 2) if total else 0.0
+    funnel = _one("""SELECT SUM(has_pv) a, SUM(has_iv) b, SUM(has_cart) c,
+                            SUM(has_order) d, SUM(has_paid) e FROM v_funnel_session""")
+    cover = _one("""SELECT
+        (SELECT COUNT(*) FROM payment_order WHERE status IN ('PAID','PARTIAL_REFUND','REFUNDED')) AS paid_orders,
+        (SELECT COUNT(DISTINCT biz_no) FROM event_log WHERE event_type='pay_success' AND biz_no IS NOT NULL) AS with_event""")
+    channel = _many("""SELECT f.first_source AS source,
+                              COUNT(DISTINCT e.biz_no) AS pays,
+                              ROUND(SUM(p.total_amount),2) AS amount
+                       FROM event_log e
+                       JOIN payment_order p ON p.pay_no=e.biz_no
+                       JOIN v_funnel_session f ON f.session_id=e.session_id
+                       WHERE e.event_type='pay_success'
+                       GROUP BY f.first_source
+                       ORDER BY amount DESC""")
+    unknown_why = _many("""SELECT COALESCE(JSON_UNQUOTE(JSON_EXTRACT(e.props,'$.channel_kind')),'缺失') AS kind,
+                                  COUNT(DISTINCT e.biz_no) AS pays,
+                                  ROUND(SUM(p.total_amount),2) AS amount
+                           FROM event_log e
+                           JOIN payment_order p ON p.pay_no=e.biz_no
+                           JOIN v_funnel_session f ON f.session_id=e.session_id
+                           WHERE e.event_type='pay_success' AND f.first_source='unknown'
+                           GROUP BY kind ORDER BY amount DESC""")
+    slog = _one("""SELECT COUNT(*) AS done,
+                          ROUND(AVG(TIMESTAMPDIFF(MINUTE, created_at, done_at))/60, 2) AS avg_hours
+                   FROM after_sale WHERE status='DONE'""")
+    return {
+        "gmv": {k: _num(v) for k, v in gmv.items()},
+        "funnel": {k: int(_num(v) or 0) for k, v in (funnel or {}).items()},
+        "cover": {k: int(_num(v) or 0) for k, v in (cover or {}).items()},
+        "channel": [{k: _num(v) for k, v in r.items()} for r in channel],
+        "unknown_why": [{k: _num(v) for k, v in r.items()} for r in unknown_why],
+        "after_sale": {k: _num(v) for k, v in (slog or {}).items()},
+    }
+
+
 def api_track(b):
     etype = b.get("type")
     sid = b.get("session_id")
@@ -336,7 +414,7 @@ def main():
     print("· 补表：08-events.sql / 10-idempotency.sql")
     _ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql",
                 "12-cps.sql", "13-reconcile.sql",
-                "14-mch-apply.sql", "15-paygate.sql")
+                "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql")
     if not os.path.exists(WEB):
         raise SystemExit(f"页面文件不存在：{WEB}")
 

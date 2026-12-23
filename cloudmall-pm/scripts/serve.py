@@ -315,7 +315,15 @@ def _one(sql, args=()):
     c = mall.conn()
     try:
         with c.cursor() as cur:
-            cur.execute(sql, args)
+            # 空 args 时**不要**传第二个参数：pymysql 只要看到 args 就认定这条 SQL 要做
+            # %-插值，于是 SQL 里任何字面量 % 都会被当成占位符——LIKE 'S-BIZ-%'、
+            # 别名 `占比%` 都算。M21 的 B26 就是这么炸的，报错信息是
+            # "not enough arguments for format string (got 0)"，
+            # 而它炸的是整个 /api/board（一个函数被包在一个 try 里）。
+            if args:
+                cur.execute(sql, args)
+            else:
+                cur.execute(sql)
             row = cur.fetchone()
             cols = [d[0] for d in cur.description]
         return dict(zip(cols, row)) if row else {}
@@ -327,7 +335,10 @@ def _many(sql, args=()):
     c = mall.conn()
     try:
         with c.cursor() as cur:
-            cur.execute(sql, args)
+            if args:                       # 同上：没有参数就别给它变成"有参数"
+                cur.execute(sql, args)
+            else:
+                cur.execute(sql)
             cols = [d[0] for d in cur.description]
             return [dict(zip(cols, r)) for r in cur.fetchall()]
     finally:

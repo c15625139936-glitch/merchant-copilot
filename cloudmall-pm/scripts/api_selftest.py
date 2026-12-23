@@ -178,6 +178,31 @@ def main():
         c.close()
         check("⑥ R11 幂等凭证全部对得上", broken == 0, f"孤儿凭证 {broken} 条")
 
+        # ⑦ 看板接口必须不吞错（M21 补）
+        # 为什么一定要有这一条：M21 的 B26 里有个字面量 %（LIKE 'S-BIZ-%'），
+        # 撞上 pymysql 的 %-插值，整个 /api/board 直接返回 {"ok":false,...}。
+        # 而 CI 全绿、check 全绿、命令行 B26 正常——因为**没人请求过这个接口**。
+        # 断言型测试只覆盖"算得对"，覆盖不了"接口没炸"，这两件事得分开测。
+        b = get("/api/board")
+        c = mall.conn()
+        with c.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM payment_order")
+            pay_cnt = cur.fetchone()[0]
+            cur.execute("SELECT COUNT(*) FROM payment_order "
+                        "WHERE status IN ('PAID','PARTIAL_REFUND','REFUNDED')")
+            paid_cnt = cur.fetchone()[0]
+        c.close()
+        g = (b or {}).get("gmv") or {}
+        sl = b.get("session_link") or []
+        detail = "、".join("%s=%s 张" % (r["kind"], r["pays"]) for r in sl) or "无已支付单"
+        check("⑦ 看板接口可用（ok:true）", b.get("ok") is not False,
+              "error=%r" % (b.get("error"),) if b.get("error") else "无报错")
+        check("⑦+ 看板数与库一致", int(g.get("pay_cnt") or -1) == pay_cnt,
+              "接口 %s / 库 %s" % (g.get("pay_cnt"), pay_cnt))
+        # 来路分堆：有已支付单就必须分出来，否则说明 B26 那条 SQL 又炸了（只是炸得安静）
+        check("⑦+ 来路分堆不空", len(sl) >= 1 if paid_cnt else True,
+              "已支付 %s 张，分成 %s" % (paid_cnt, detail))
+
     finally:
         srv.shutdown()
         n = cleanup(pay_nos)

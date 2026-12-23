@@ -548,6 +548,15 @@ def main():
                 "12-cps.sql", "13-reconcile.sql",
                 "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql", "17-after-sale-branches.sql",
                 "18-event-open.sql", "19-board-snapshot.sql")
+    # M24.1 事故：**视图是代码，不是数据。**
+    # 上面这份"补表清单"只管建表；v_funnel_session 定义在 09-events-funnel.sql 里，
+    # 从来没人重建它 —— 于是 M23 给视图加了 has_pay_click、M24 加了 has_pay_fail，
+    # 页面一请求 /api/board 就 1054 Unknown column（旧视图没有这两列）。
+    # 单独成一步、并且放在最后，有两个原因：
+    #   ① 顺序要命 —— 09 里的 B28/B29 要读 board_snapshot，必须等 19 建完表；
+    #   ② 手写清单一定会漏。表可以"IF NOT EXISTS"混过去，视图不行：
+    #      它没有 IF NOT EXISTS 的语义，改一次就必须重建一次。
+    _ensure_sql("09-events-funnel.sql")
     if not os.path.exists(WEB):
         raise SystemExit(f"页面文件不存在：{WEB}")
 

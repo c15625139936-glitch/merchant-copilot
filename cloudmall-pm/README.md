@@ -36,11 +36,12 @@ cloudmall-pm/
 ├── docs/23-看板怎么读.md           # 22 个看板里哪 6 个该天天看、每个数字怎么读、五个最常见误读
 ├── docs/24-数据可信度.md           # 把「覆盖率 100%」拆成「能追到人的 17.7%」：会话链落库、B26、R41/R42
 ├── docs/26-看板自证.md             # 断言是网、入口是闸：/api/track 拒收末两格、R43 第二条守恒、看板印身份与时点
+├── docs/27-去支付那一格.md         # 漏斗从 5 格到 6 格：pay_click 接进第 ⑤ 格、B28 支付页放弃率、R44 保单调
 ├── docs/12-轮次总结/               # M10–M20 每轮一张总结模板（事实我给，理解你写）
 ├── sql/
 │   ├── 01-schema.sql                20 张核心表
 │   ├── 02-seed.sql                  3 可营业商家 + 10 商品 + 5 促销 + 3 会员
-│   ├── 03-checks.sql                R1–R43 共 50 条断言 + B1–B27 看板（147 条语句）
+│   ├── 03-checks.sql                R1–R44 共 51 条断言 + B1–B28 看板（149 条语句）
 │   ├── 08-events.sql                埋点表 event_log（第 21 张）
 │   ├── 09-events-funnel.sql         B10–B14：PV/UV、跳出率、漏斗、渠道归因
 │   ├── 10-idempotency.sql           幂等凭证 order_request（M12，第 22 张）
@@ -131,7 +132,7 @@ cloudmall-pm/
 5. **优惠必须分摊到行**，因为退款是按行退的；分摊要**尾差归位**，因为一分钱对不上财务就挂。
 6. **GMV 有三个口径**：下单看吸引力、成交看转化、实收看质量。
 7. **履约看 P50/P90 不看平均**，否则极端单被摊平。
-8. **8 条质量红线必须能跑**：抓不到人为篡改的红线是摆设（R1–R40 共 47 条断言，含 R6a/b/c/d、R8b 整单售后维度，R9/R10 的埋点勾稽与漏斗完整性，R25–R28 的支付回调四条，R29–R34 的"业务↔埋点"双向覆盖与归因守恒，R35/R36 的售后状态机白名单（按 type 分叉）与 done_at 一致性，R38–R40 的"换货不许走资金"与"全退才叫 REFUNDED"，R41/R42 的"兜底会话不许有前端行为"与"来路守恒"，R43 的"两个「已支付」定义必须相等"）。
+8. **8 条质量红线必须能跑**：抓不到人为篡改的红线是摆设（R1–R40 共 47 条断言，含 R6a/b/c/d、R8b 整单售后维度，R9/R10 的埋点勾稽与漏斗完整性，R25–R28 的支付回调四条，R29–R34 的"业务↔埋点"双向覆盖与归因守恒，R35/R36 的售后状态机白名单（按 type 分叉）与 done_at 一致性，R38–R40 的"换货不许走资金"与"全退才叫 REFUNDED"，R41/R42 的"兜底会话不许有前端行为"与"来路守恒"，R43 的"两个「已支付」定义必须相等"、R44 的"去支付必须先有下单"）。
 
 ### 定版数字（2026-12-23 干净库重放，`check` 全绿，M17 口径）
 
@@ -201,7 +202,7 @@ python3 scripts/mall.py events                   # B10–B14
 
 ---
 
-## 八、缺口实战进度（M10–M22）
+## 八、缺口实战进度（M10–M23）
 
 路线图与每轮难点见 **`docs/10-缺口实战路线图.md`**；已完成轮的原理讲义见对应 `docs/`。
 
@@ -218,6 +219,7 @@ python3 scripts/mall.py events                   # B10–B14
 | M20 | 三类售后做全 + 部分退款拆状态 | ✅ 完成 | `sql/17-after-sale-branches.sql`：`after_sale_exchange`（换货去向）+ `order.status` 补 `PARTIAL_REFUND`；`AS_TRANSITIONS` 按 type 分叉（换货不经 `REFUNDING`）；`cmd_refund --type {REFUND_ONLY,RETURN_REFUND,EXCHANGE}`；新增 R38（换货不得有退款流水）/R39（REFUNDED 必须全行退满）/R40（PARTIAL_REFUND 必须真退过）与 B24（三类分布）/B25（剩余可退）；R35 升级为按 type 判 |
 | M21 | 数据可信度（会话链落库 + unknown 上锁） | ✅ 完成 | `payment_order.session_id` 记住支付单属于哪个浏览会话；`pay_order` 不再事后反查 `order_submit`；`props.link_kind` 区分 CLIENT/BIZ_FALLBACK；新增 B26（来路三分）与 R41（兜底会话不许有前端行为）/R42（来路守恒：没前端会话的钱 = B21 的 unknown）；讲义 `docs/24` |
 | M22 | 看板自证（规矩挪到入口 + 第二条守恒） | ✅ 完成 | `/api/track` 用 `BIZ_ONLY_EVENTS` 拒收 `order_submit`/`pay_success`（前端改报 `pay_click`）；`/api/board` 返回 `meta`(db/host/port/时点) + `counts`；页面印自证头 + 三大守恒差额；新增 R43（支付单侧=订单侧）与 B27（三大守恒一览）；`api_selftest` 第 ⑧ 组验"入口拒绝且不留痕"；讲义 `docs/26` |
+| M23 | 去支付那一格（漏斗 5 格 → 6 格） | ✅ 完成 | `v_funnel_session` 加 `has_pay_click`；B11 六格 + B28 支付页放弃率（分母只含 `pay_click`，样本 <30 标「只看管道」）；R44 保单调；`/api/board` 加 `paypage`；自测 ⑦² 六格键齐全；讲义 `docs/27` |
 | M17 | 埋点 ↔ 业务事件接通（业务自己打点） | ✅ 完成 | `_track_biz` 在 commit 后写入 `order_submit`/`pay_success`；`synth` 只造"逛"；断言 R29–R31 + B19；讲义 `docs/19` |
 | M16 | 支付协议仿真 + 进件状态机 | ✅ 完成 | `mch.py demo`（含 1 次驳回重提）+ `paygate.py demo`（4 种回调只有 1 种入账）；断言 R22–R28 |
 

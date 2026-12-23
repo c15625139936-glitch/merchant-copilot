@@ -101,7 +101,13 @@ async function renderBoard() {
     if (d.ok === false) throw new Error(d.error || "接口返回 ok:false");
     const f = d.funnel || {}, g = d.gmv || {}, c = d.cover || {};
     const pct = (x, y) => (y ? (100 * x / y).toFixed(2) : "0.00");
-    let h = `<div class="row"><span>成交额 / 支付成功率</span><span><b class="ok">¥${fmt(g.deal||0)}</b> · ${g.pay_rate||0}%（${g.paid_cnt||0}/${g.pay_cnt||0}）</span></div>`;
+    // M22 自证头：我是哪个库、几点算的、读到多少行。没有这一行，
+    // "命令行有数、页面没数"这种排查只能靠截图和猜。
+    const m = d.meta || {}, cn = d.counts || {};
+    let h = `<div class="muted" style="margin-bottom:8px">`
+      + `${m.db || "?"}@${m.host || "?"}:${m.port || "?"} · 数据时点 <b>${m.at || "?"}</b>`
+      + ` · 支付单 ${cn.payment_order ?? 0} / 订单 ${cn.orders ?? 0} / 事件 ${cn.events ?? 0} / SKU ${cn.sku ?? 0}</div>`;
+    h += `<div class="row"><span>成交额 / 支付成功率</span><span><b class="ok">¥${fmt(g.deal||0)}</b> · ${g.pay_rate||0}%（${g.paid_cnt||0}/${g.pay_cnt||0}）</span></div>`;
     h += `<div class="row"><span>漏斗（访问→详情→加购→下单→支付）</span><span>${f.a||0} → ${f.b||0} → ${f.c||0} → ${f.d||0} → ${f.e||0}</span></div>`;
     h += `<div class="row"><span>支付埋点覆盖率</span><span>${pct(c.with_event||0, c.paid_orders||0)}%（${c.with_event||0}/${c.paid_orders||0}）</span></div>`;
     h += `<div class="row"><span>已退款 / 平均到账时长</span><span>¥${fmt(g.refund_amt||0)} · ${(d.after_sale||{}).avg_hours||0} 小时（${(d.after_sale||{}).done||0} 单）</span></div>`;
@@ -127,6 +133,24 @@ async function renderBoard() {
       h += sl.map(r => `<div class="row"><span>${r.kind}</span><span>${r.pays} 单 · ¥${fmt(r.amount||0)}</span></div>`).join("");
       h += `<div class="row"><span>真实可归因 GMV</span><span><b class="ok">¥${fmt(cl.amount||0)}</b> · ${pct(cl.amount||0, tot)}%</span></div>`;
     }
+    // M22 三个守恒差额：全 0 才算这张看板自洽。
+    //   ① 订单侧 vs 支付单侧：两个"已支付"的定义（order.paid_at / payment_order.status）
+    //   ② 渠道加总 vs 支付单侧：R34 的口径（有笔成交归不到渠道就会>0）
+    //   ③ 兜底来路 vs unknown：R42 的口径（unknown 涨了是业务还是埋点坏，看这里）
+    const num = x => Number(x || 0);
+    const sum = (arr, f) => (arr || []).reduce((a, r) => a + num(f(r)), 0);
+    const chanSum = sum(d.channel, r => r.amount);
+    const unkAmt = num(((d.channel || []).find(r => r.source === "unknown") || {}).amount);
+    const fbAmt = sum((d.session_link || []).filter(r => r.kind === "BIZ_FALLBACK"), r => r.amount);
+    const gaps = [
+      ["订单侧−支付单", num(g.deal) - num(g.pay_paid)],
+      ["渠道加总−支付单", chanSum - num(g.pay_paid)],
+      ["兜底来路−unknown", fbAmt - unkAmt],
+    ];
+    const bad = gaps.filter(([, v]) => Math.abs(v) > 0.005);
+    h += `<div class="muted" style="margin-top:10px">三大守恒（全 0 才自洽；不为 0 说明有两个数在用不同口径）</div>`;
+    h += gaps.map(([k, v]) => `<div class="row"><span>${k}</span><span class="${Math.abs(v) > 0.005 ? "bad" : "ok"}">${v.toFixed(2)}</span></div>`).join("");
+    if (bad.length) h += `<div class="bad" style="margin-top:6px">⚠ 有 ${bad.length} 处不一致，先别信上面任何一个金额</div>`;
     el.innerHTML = h;
   } catch (e) {
     el.innerHTML = `<div class="empty">看板加载失败：${e.message}</div>`;
@@ -243,8 +267,11 @@ async function doOrder() {
     + (r.idempotent_replay ? `<div class="ok">↑ 这是幂等重放（同一 request_id），没有新建第二单</div>` : "")
     + `<div style="margin-top:8px"><button class="primary" onclick="doPay('${r.pay_no}')">去支付</button>
        <button onclick="doOrder()">再点一次下单（验幂等）</button></div>`;
-  track("order_submit", { page: "order", biz_no: r.order_nos[0] });
+  // M22：这里**不再上报 order_submit**。漏斗的"下单"由后端 place_order 在 commit 后
+  // 用 _track_biz 写（事件号 EV-ORDER_SUBMIT-<子订单号>），前端再报一条就是重复。
+  // 前端能确认的只有"接口返回了"，那不是"业务发生了"——两件事必须由业务侧定义。
   renderPay(r.pay_no);
+  renderBoard();          // 写操作后自动重算看板：以前要手点「刷新」，看板会停在旧快照上
 }
 
 // ---------- 支付：立刻返回 PENDING，必须轮询 ----------
@@ -256,7 +283,12 @@ async function doPay(payNo) {
     body: JSON.stringify({ pay_no: payNo }),
   })).json();
   if (r.error) { renderPay(payNo, r.error); return; }
-  track("pay_success", { page: "pay", biz_no: payNo });   // 注意：上报的是"发起"，真实成功应由回调侧上报
+  // M22：原来这里上报 pay_success——那是**错的两种错法叠在一起**：
+  //   ① 语义错：这一刻只是"点了去支付"，支付还没成功（真成功由回调写）；
+  //   ② 口径错：它和后端 _track_biz 写的 EV-PAY-SUCCESS-<单号> 撞成两条，
+  //      同一张单的金额在 B21 里被算两遍（用户手点一单，渠道成交额多出 87 元）。
+  // 现在改报 pay_click：**这是用户行为，不是业务结果**。服务端也拒收这两个类型。
+  track("pay_click", { page: "pay", biz_no: payNo });
   pollPay(payNo, 0);
 }
 
@@ -285,7 +317,7 @@ function renderPay(payNo, note, d, n) {
     html += `<div class="muted">${note}</div>`;
   }
   el.innerHTML = html;
-  if (d && d.status === "PAID") track("page_view", { page: "pay" });
+  if (d && d.status === "PAID") { track("page_view", { page: "pay" }); renderBoard(); }
 }
 
 async function showOrder(orderNo) {

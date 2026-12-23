@@ -953,3 +953,46 @@ SELECT ROUND(
            WHERE e.event_type = 'pay_success' AND f.first_source = 'unknown'), 2) AS `差额`
 FROM (SELECT 1 AS x) z
 HAVING `差额` <> 0;
+
+
+-- ============================================================
+-- M22 · 看板自证：我是谁、几点算的、两个"已支付"对不对得上
+-- ============================================================
+
+SELECT '=== B27 三大守恒一览：每一行都该是 0.00 ===' AS dashboard;
+-- 三条守恒涉及三个不同的"总额"，只要有一条不平衡，说明两个数是按不同口径算出来的。
+-- 这类问题最阴的地方是：每个单看都"有数"，只有并排放才看出矛盾——所以并排放。
+SELECT ROUND((SELECT COALESCE(SUM(p.total_amount), 0) FROM payment_order p
+               WHERE p.status IN ('PAID','PARTIAL_REFUND','REFUNDED'))
+             - (SELECT COALESCE(SUM(o.pay_amount), 0) FROM `order` o
+                 WHERE o.paid_at IS NOT NULL), 2)                          AS `①支付单侧−订单侧`,
+       ROUND((SELECT COALESCE(SUM(p.total_amount), 0) FROM payment_order p
+               WHERE p.status IN ('PAID','PARTIAL_REFUND','REFUNDED'))
+             - (SELECT COALESCE(SUM(p.total_amount), 0) FROM event_log e
+                 JOIN payment_order p ON p.pay_no = e.biz_no
+                WHERE e.event_type = 'pay_success'), 2)                    AS `②支付单侧−渠道加总`,
+       ROUND((SELECT COALESCE(SUM(p.total_amount), 0) FROM payment_order p
+               WHERE p.status IN ('PAID','PARTIAL_REFUND','REFUNDED')
+                 AND (p.session_id IS NULL OR p.session_id LIKE 'S-BIZ-%'))
+             - (SELECT COALESCE(SUM(p.total_amount), 0) FROM event_log e
+                 JOIN payment_order p ON p.pay_no = e.biz_no
+                 JOIN v_funnel_session f ON f.session_id = e.session_id
+                WHERE e.event_type = 'pay_success' AND f.first_source = 'unknown'), 2) AS `③兜底来路−unknown`,
+       (SELECT COUNT(*) FROM payment_order)                                AS `支付单行数`,
+       (SELECT COUNT(*) FROM `order`)                                      AS `订单行数`;
+
+SELECT '=== R43 两个「已支付」必须相等：支付单侧 = 订单侧（差 0）===' AS red_line;
+-- R34 守的是"渠道加总 = 支付单加总"。但"已支付"在这套代码里有两个定义：
+--   order.paid_at IS NOT NULL  （B1 的成交额用它）
+--   payment_order.status IN (...)（B2 的成功率、B21/B26 的金额用它）
+-- 只守一条，另一条就没人看。M22 之前真的漏了一次：用户在页面上手点一单，
+-- 前端多报了一条 pay_success，于是渠道加总比成交额多出 87 元——
+-- 而 R34 全绿，因为它两边都在看 payment_order。
+-- 判据只比总差额，不猜原因：差额不为 0 就说明有一侧少算/多算了一张单。
+SELECT ROUND(
+         (SELECT COALESCE(SUM(p.total_amount), 0) FROM payment_order p
+           WHERE p.status IN ('PAID','PARTIAL_REFUND','REFUNDED'))
+       - (SELECT COALESCE(SUM(o.pay_amount), 0) FROM `order` o
+           WHERE o.paid_at IS NOT NULL), 2) AS `差额`
+FROM (SELECT 1 AS x) z
+HAVING `差额` <> 0;

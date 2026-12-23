@@ -20,6 +20,7 @@ import os
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 
@@ -202,6 +203,25 @@ def main():
         # 来路分堆：有已支付单就必须分出来，否则说明 B26 那条 SQL 又炸了（只是炸得安静）
         check("⑦+ 来路分堆不空", len(sl) >= 1 if paid_cnt else True,
               "已支付 %s 张，分成 %s" % (paid_cnt, detail))
+
+        # ⑧ 漏斗末两格不许前端写（M22）——规矩写在入口，不只写在断言里
+        # 背景：M21 之后用户在页面上手点一单，前端多报了一条 pay_success，
+        # 同一张支付单两条事件，B21 的 SUM 把 87 元算了两遍。R30 早就在守这件事，
+        # 但它是"事后抓"：前端照报、CI 不跑浏览器、check 又在点单之前跑过了。
+        # 所以这里测的是**入口**：POST 一个 pay_success，必须被拒且不留痕。
+        SELF_SID = "S-SELFTRACK-1"
+        try:
+            bad = post("/api/track", {"type": "pay_success", "session_id": SELF_SID})
+            rejected, msg = bad.get("ok") is False, str(bad.get("error") or "")
+        except urllib.error.HTTPError as e:
+            rejected, msg = True, e.read().decode(errors="ignore")
+        c = mall.conn()
+        with c.cursor() as cur:
+            cur.execute("SELECT COUNT(*) FROM event_log WHERE session_id=%s", (SELF_SID,))
+            leaked = cur.fetchone()[0]
+        c.close()
+        check("⑧ 前端写的 pay_success 被拒", rejected and leaked == 0,
+              "返回被拒 / 落库 %s 条（%s）" % (leaked, msg[:50]))
 
     finally:
         srv.shutdown()

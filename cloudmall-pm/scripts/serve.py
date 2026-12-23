@@ -42,6 +42,13 @@ PAY_CALLBACK_DELAY = 1.5
 # ============================================================
 # 工具
 # ============================================================
+# M22：漏斗末两格的白名单（前端不许写）。值 = 该类型对应的"前端可报"替代品。
+BIZ_ONLY_EVENTS = {
+    "order_submit": "order_click",
+    "pay_success": "pay_click",
+}
+
+
 def _json_default(o):
     if isinstance(o, Decimal):
         return str(o)
@@ -360,7 +367,11 @@ def api_board():
         (SELECT COUNT(*) FROM `order`) AS orders,
         (SELECT COUNT(*) FROM payment_order WHERE status IN ('PAID','PARTIAL_REFUND','REFUNDED')) AS paid_cnt,
         (SELECT COUNT(*) FROM payment_order) AS pay_cnt,
-        (SELECT ROUND(COALESCE(SUM(amount),0),2) FROM after_sale WHERE status='DONE') AS refund_amt""")
+        (SELECT ROUND(COALESCE(SUM(amount),0),2) FROM after_sale WHERE status='DONE') AS refund_amt,
+        -- M22：第二条守恒式要用的"支付单侧"。B1 的成交额走 order.paid_at，这一列走
+        -- payment_order.status——两个"已支付"的定义，必须能对上（R43 守的就是它们相等）。
+        (SELECT ROUND(COALESCE(SUM(total_amount),0),2) FROM payment_order
+          WHERE status IN ('PAID','PARTIAL_REFUND','REFUNDED')) AS pay_paid""")
     paid, total = int(gmv.get("paid_cnt") or 0), int(gmv.get("pay_cnt") or 0)
     gmv["pay_rate"] = round(100.0 * paid / total, 2) if total else 0.0
     # 漏斗必须和 B11 同口径：每一级都要求"前面几级都做过"（AND 连乘），
@@ -415,7 +426,18 @@ def api_board():
                            FROM payment_order p
                            WHERE p.status IN ('PAID','PARTIAL_REFUND','REFUNDED')
                            GROUP BY kind ORDER BY amount DESC""")
+    # M22 自证三件套：我是谁（库+地址）、我几点算的、我读到了多少行。
+    # 起因很具体：M21 那两轮排查里，"命令行有数、页面没数"花了三轮对话——
+    # 如果页面早就印着 cloudmall@127.0.0.1:3306 · 数据时点 15:58:12，三十秒就结案。
+    meta = _one("""SELECT DATABASE() AS db, @@hostname AS host, @@port AS port,
+                          DATE_FORMAT(NOW(), '%H:%i:%s') AS at""")
+    counts = _one("""SELECT (SELECT COUNT(*) FROM payment_order) AS payment_order,
+                            (SELECT COUNT(*) FROM `order`)        AS orders,
+                            (SELECT COUNT(*) FROM event_log)      AS events,
+                            (SELECT COUNT(*) FROM sku)            AS sku""")
     return {
+        "meta": meta or {},
+        "counts": {k: int(_num(v) or 0) for k, v in (counts or {}).items()},
         "as_types": [{k: _num(v) for k, v in r.items()} for r in as_types],
         "partial": {k: _num(v) for k, v in (partial or {}).items()},
         "gmv": {k: _num(v) for k, v in gmv.items()},
@@ -433,6 +455,17 @@ def api_track(b):
     sid = b.get("session_id")
     if not etype or not sid:
         raise ValueError("type 与 session_id 必填")
+    # M22：漏斗末两格（order_submit / pay_success）**只许业务侧写**，前端上报直接拒。
+    # 这条规矩 M17 就定了（见 mall._track_biz 的注释）、R30 也一直在抓，但它一直是
+    # "事后抓"：前端照报不误，CI 不跑浏览器所以永远抓不到——最后是用户在页面上手点
+    # 一单，同一张支付单出现两条 pay_success（一条 EV-PAY-SUCCESS-<单号>，
+    # 一条 EV+随机），B21 的 SUM 把 87 元算了两遍，而 R34/R30 都还没来得及跑。
+    # 教训：**能写在入口的规矩，别只写在断言里**。断言是网，入口是闸。
+    if etype in BIZ_ONLY_EVENTS:
+        raise ValueError(
+            "事件类型 %s 属于「漏斗末两格」，只允许业务侧写入（pay_success 由支付回调写、"
+            "order_submit 由下单落库后写）。前端请上报 %s（用户行为≠业务结果）。"
+            % (etype, BIZ_ONLY_EVENTS[etype]))
     c = mall.conn()
     try:
         with c.cursor() as cur:

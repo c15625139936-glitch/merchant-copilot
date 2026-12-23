@@ -121,6 +121,12 @@ async function renderBoard() {
     if (du.sess_click || du.bill_click) {
       h += `<div class="row"><span>同一格两个口径（人 / 单）</span><span>⑤ ${du.sess_click || 0} 会话 / ${du.bill_click || 0} 单 · ⑥ ${du.sess_paid || 0} / ${du.bill_paid || 0}</span></div>`;
     }
+    // M26：库存守恒。差额非 0 就是有库存变动绕过了流水（或期初丢了）。
+    const st = d.stock || {};
+    if (st.skus) {
+      const gap = Number(st.stock_sum) - Number(st.flow_net);
+      h += `<div class="row"><span>库存守恒（${st.skus} SKU：流水净额 ${st.flow_net} = 当前合计 ${st.stock_sum}）</span><span>${gap === 0 ? "差额 0.00" : "⚠ 差 " + gap}</span></div>`;
+    }
     // M24：快照趋势。第一行没有"上一行"，Δ 一定显示 "—"，别读成 0。
     const tr = d.trend || [];
     if (tr.length) {

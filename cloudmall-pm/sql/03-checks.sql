@@ -1046,3 +1046,34 @@ FROM event_log e
 JOIN v_funnel_session f ON f.session_id = e.session_id
 GROUP BY e.session_id
 HAVING TIMESTAMPDIFF(SECOND, MIN(e.ts), MAX(e.ts)) > 31 * 60;
+
+SELECT '=== B31 库存守恒：每个 SKU 的流水应该正好解释它的当前值 ===' AS dashboard;
+-- M26。这是全项目最后一条"有独立来源"的守恒式。
+-- 之前只有 sku.stock 一个当前值，所谓"期初−已售+回补"只能拿同一批数据自己减，
+-- 写出来必然恒真（和 M11 的 B14 一个病）。有了 stock_flow，"期初"是 seed 那一刻的快照，
+-- 后面每一件事都是一行，于是这条等式第一次真的有判别力。
+SELECT s.id                                                        AS `SKU`,
+       COALESCE(SUM(CASE WHEN f.biz_type='IN'     THEN f.qty END), 0) AS `期初`,
+       COALESCE(SUM(CASE WHEN f.biz_type='SOLD'   THEN f.qty END), 0) AS `已售`,
+       COALESCE(SUM(CASE WHEN f.biz_type='BACK'   THEN f.qty END), 0) AS `退货回补`,
+       COALESCE(SUM(CASE WHEN f.biz_type='CANCEL' THEN f.qty END), 0) AS `取消释放`,
+       s.stock                                                     AS `当前库存`,
+       s.stock - COALESCE(SUM(f.delta), 0)                          AS `差额(应为0)`
+FROM sku s
+LEFT JOIN stock_flow f ON f.sku_id = s.id
+GROUP BY s.id, s.stock
+ORDER BY ABS(s.stock - COALESCE(SUM(f.delta), 0)) DESC, s.id;
+
+SELECT '=== R48 库存流水必须能解释当前库存：SUM(delta) = sku.stock（差 0）===' AS red_line;
+-- 判据故意写得极短：只要 delta 带符号，"加减抵消"这件事 SQL 自己会做。
+-- 红了的两种可能：
+--   ① 有人绕过了 _flow 直接 UPDATE sku.stock（包括手工 SQL、临时脚本、忘了改的旧代码）
+--   ② 期初快照丢了（20-stock-flow.sql 没跑，或老库从没做过那次迁移）
+-- 两种都必须人工看一眼，不能自动修 —— 因为"库存对不上"背后往往是一次真实的超卖或漏记。
+SELECT s.id AS `SKU`, s.stock AS `当前库存`,
+       COALESCE(SUM(f.delta), 0) AS `流水净额`,
+       s.stock - COALESCE(SUM(f.delta), 0) AS `差额`
+FROM sku s
+LEFT JOIN stock_flow f ON f.sku_id = s.id
+GROUP BY s.id, s.stock
+HAVING s.stock <> COALESCE(SUM(f.delta), 0);

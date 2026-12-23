@@ -490,6 +490,17 @@ def api_board():
         (SELECT COUNT(*) FROM v_funnel_session WHERE has_pay_click AND has_paid) AS sess_paid,
         (SELECT COUNT(DISTINCT biz_no) FROM event_log
           WHERE event_type='pay_success' AND biz_no IS NOT NULL) AS bill_paid""")
+    # M26：库存守恒。flow_net 是全部流水之和，stock_sum 是当前库存之和，两者必须相等。
+    # 这个数上页面，是因为"库存对不上"最容易被当成小事——直到某天超卖。
+    stock = _one("""SELECT
+        (SELECT COUNT(*) FROM sku) AS skus,
+        (SELECT COUNT(*) FROM (
+            SELECT s.id FROM sku s
+            LEFT JOIN (SELECT sku_id, SUM(delta) AS net FROM stock_flow GROUP BY sku_id) f
+                   ON f.sku_id = s.id
+            WHERE s.stock <> COALESCE(f.net, 0)) x) AS bad,
+        (SELECT COALESCE(SUM(delta), 0) FROM stock_flow) AS flow_net,
+        (SELECT COALESCE(SUM(stock), 0) FROM sku) AS stock_sum""")
     traffic = _one("""SELECT COUNT(*) AS pv, COUNT(DISTINCT session_id) AS uv
                         FROM event_log WHERE event_type='page_view'""")
     # M24：把这一屏的数落一行快照（按分钟去重）。趋势从此有了"昨天那个点"。
@@ -514,6 +525,7 @@ def api_board():
         "funnel": {k: int(_num(v) or 0) for k, v in (funnel or {}).items()},
         "paypage": {k: _num(v) for k, v in (paypage or {}).items()},
         "dual": {k: int(_num(v) or 0) for k, v in (dual or {}).items()},
+        "stock": {k: _num(v) for k, v in (stock or {}).items()},
         "cover": {k: int(_num(v) or 0) for k, v in (cover or {}).items()},
         "session_link": [{k: _num(v) for k, v in r.items()} for r in session_link],
         "channel": [{k: _num(v) for k, v in r.items()} for r in channel],
@@ -561,7 +573,7 @@ def main():
     _ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql",
                 "12-cps.sql", "13-reconcile.sql",
                 "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql", "17-after-sale-branches.sql",
-                "18-event-open.sql", "19-board-snapshot.sql")
+                "18-event-open.sql", "19-board-snapshot.sql", "20-stock-flow.sql")
     # M24.1 事故：**视图是代码，不是数据。**
     # 上面这份"补表清单"只管建表；v_funnel_session 定义在 09-events-funnel.sql 里，
     # 从来没人重建它 —— 于是 M23 给视图加了 has_pay_click、M24 加了 has_pay_fail，

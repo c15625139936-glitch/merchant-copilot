@@ -130,7 +130,7 @@ def cmd_init(args):
               "10-idempotency.sql", "11-groupbuy.sql",
               "12-cps.sql", "13-reconcile.sql",
               "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql", "17-after-sale-branches.sql",
-              "18-event-open.sql", "19-board-snapshot.sql"):
+              "18-event-open.sql", "19-board-snapshot.sql", "20-stock-flow.sql"):
         _run_sql_file(f, strict=True)
         print(f"✔ {f}")
     print("数据库 cloudmall 就绪")
@@ -277,6 +277,18 @@ def _track_biz(event_type, biz_no, session_id=None, member_id=None, sku_id=None,
     return sess
 
 
+def _flow(cur, sku_id, biz_type, qty, ref_no=None, note=None):
+    """M26：写一条库存流水。**只在这个函数里动 stock_flow**，别处不要手写 INSERT。
+
+    delta 带符号是刻意的：守恒式就是 `SUM(delta) = sku.stock`，
+    不需要在断言里写一排 CASE WHEN biz_type=... —— 判据越短，越不容易写错。
+    """
+    sign = -1 if biz_type == "SOLD" else 1
+    cur.execute("""INSERT INTO stock_flow (sku_id, biz_type, qty, delta, ref_no, note)
+                   VALUES (%s,%s,%s,%s,%s,%s)""",
+                (sku_id, biz_type, int(qty), sign * int(qty), ref_no, note))
+
+
 def place_order(items, member, points=0, idem=False, request_id=None,
                 session_id=None, source=None):
     """下单核心：CLI 与 HTTP API 共用，返回 dict（不打印）。
@@ -377,6 +389,9 @@ def place_order(items, member, points=0, idem=False, request_id=None,
                             (ln["qty"], ln["qty"], ln["sku_id"], ln["qty"]))
                 if cur.rowcount == 0:
                     raise SystemExit(f"SKU {ln['sku_id']} 库存不足，整单回滚")
+                # M26：库存变动必须留流水，否则"期初−已售+回补=当前"没有独立来源。
+                # 放在同一个事务里：库存动了而流水没记，R48 会立刻红——这正是我们要的。
+                _flow(cur, ln["sku_id"], "SOLD", ln["qty"], pay_no, "下单占用")
             cur.execute("""INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason)
                            VALUES (%s,'NONE','PENDING_PAY','member','提交订单')""", (oid,))
 
@@ -673,6 +688,7 @@ def cmd_refund(args):
                                 (as_no + "-REV", oid, mid_merchant, rev))
             cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
                         (qty, qty, sku_id))
+            _flow(cur, sku_id, "BACK", qty, as_no, "售后退货回补")
         c.commit()
         # 业务打点：售后退款（M18）。规矩与支付完全一样——commit 之后写、
         # 事件号从售后单号派生（EV-REFUND_APPLY-<as_no>）、会话继承下单会话。
@@ -730,6 +746,7 @@ def cmd_cancel(args):
         for sku_id, qty in cur.fetchall():
             cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
                         (qty, qty, sku_id))
+            _flow(cur, sku_id, "CANCEL", qty, args.order_no, "未支付取消释放")
 
         cur.execute("UPDATE `order` SET status='CANCELLED', closed_at=NOW() WHERE id=%s", (oid,))
         cur.execute("""INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason)
@@ -866,6 +883,7 @@ def cmd_check(args):
     _run_sql_file("17-after-sale-branches.sql", strict=True)
     _run_sql_file("18-event-open.sql", strict=True)
     _run_sql_file("19-board-snapshot.sql", strict=True)
+    _run_sql_file("20-stock-flow.sql", strict=True)
     _run_sql_file("03-checks.sql")
 
 

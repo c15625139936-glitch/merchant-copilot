@@ -79,6 +79,8 @@ def cleanup(pay_nos):
             cur.execute(f"""SELECT sku_id, SUM(qty) FROM order_item WHERE order_id IN ({f3})
                             GROUP BY sku_id""", tuple(oids))
             for sku_id, qty in cur.fetchall():
+                # M26：自测清理把库存加回去，也必须留流水——否则 R48 会把清理当成"凭空多出来的库存"。
+                mall._flow(cur, sku_id, "CANCEL", qty, "SELFTEST", "自测清理回补")
                 cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
                             (qty, qty, sku_id))
             cur.execute(f"DELETE FROM order_status_log WHERE order_id IN ({f3})", tuple(oids))

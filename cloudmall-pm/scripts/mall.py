@@ -129,7 +129,7 @@ def cmd_init(args):
     for f in ("01-schema.sql", "02-seed.sql", "08-events.sql",
               "10-idempotency.sql", "11-groupbuy.sql",
               "12-cps.sql", "13-reconcile.sql",
-              "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql"):
+              "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql", "17-after-sale-branches.sql"):
         _run_sql_file(f, strict=True)
         print(f"✔ {f}")
     print("数据库 cloudmall 就绪")
@@ -185,24 +185,45 @@ def cmd_quote(args):
     c.close()
 
 
-# 售后状态机（M19）：只有这里列出来的迁移允许发生，R35 会扫 after_sale_log 对账。
+# 售后状态机（M19 起，M20 按类型分叉）：只有这里列出来的迁移允许发生，R35 会扫 after_sale_log 对账。
 # 代码和断言写两份白名单是刻意的——代码说"只能这样走"，断言说"你确实只这样走了"。
+#
+# 为什么要按 type 分叉：M19 的白名单只看 from/to，于是"换货单走到 REFUNDING"也全绿。
+# 换货不产生资金流水，一旦进了 REFUNDING 就会写一条 REFUND——账上凭空多一笔退款。
+# 白名单不看业务类型，等于允许了错的行为。
 AS_TRANSITIONS = {
-    "APPLY":     ("AUDITING", "CLOSED"),
-    "AUDITING":  ("APPROVED", "REJECTED"),
-    "APPROVED":  ("RETURNING", "REFUNDING"),
-    "RETURNING": ("REFUNDING",),
-    "REFUNDING": ("DONE", "CLOSED"),
-    "REJECTED":  (),
-    "DONE":      (),
-    "CLOSED":    (),
+    "REFUND_ONLY": {                       # 仅退款：不退货，审核通过直接退钱
+        "APPLY":     ("AUDITING", "CLOSED"),
+        "AUDITING":  ("APPROVED", "REJECTED"),
+        "APPROVED":  ("REFUNDING",),
+        "REFUNDING": ("DONE", "CLOSED"),
+        "REJECTED":  (), "DONE": (), "CLOSED": (),
+    },
+    "RETURN_REFUND": {                     # 退货退款：多一段"等买家寄回"
+        "APPLY":     ("AUDITING", "CLOSED"),
+        "AUDITING":  ("APPROVED", "REJECTED"),
+        "APPROVED":  ("RETURNING",),
+        "RETURNING": ("REFUNDING", "CLOSED"),
+        "REFUNDING": ("DONE", "CLOSED"),
+        "REJECTED":  (), "DONE": (), "CLOSED": (),
+    },
+    "EXCHANGE": {                          # 换货：到 RETURNING 之后再发出，然后直接 DONE
+        "APPLY":     ("AUDITING", "CLOSED"),
+        "AUDITING":  ("APPROVED", "REJECTED"),
+        "APPROVED":  ("RETURNING",),
+        "RETURNING": ("DONE", "CLOSED"),   # 注意：没有 REFUNDING 这一站
+        "REJECTED":  (), "DONE": (), "CLOSED": (),
+    },
 }
 
 
-def _as_move(cur, as_id, frm, to, operator, reason=None):
-    """推进售后状态：先查白名单，再改状态、写日志。任何一步不在白名单就整单回滚。"""
-    if to not in AS_TRANSITIONS.get(frm, ()):
-        raise SystemExit(f"售后状态不允许 {frm} → {to}（白名单里没有这条）")
+def _as_move(cur, as_id, as_type, frm, to, operator, reason=None):
+    """推进售后状态：先查该类型自己的白名单，再改状态、写日志。越权就整单回滚。"""
+    table = AS_TRANSITIONS.get(as_type)
+    if table is None:
+        raise SystemExit(f"未知售后类型 {as_type}")
+    if to not in table.get(frm, ()):
+        raise SystemExit(f"{as_type} 不允许 {frm} → {to}（该类型的白名单里没有这条）")
     cur.execute("UPDATE after_sale SET status=%s WHERE id=%s AND status=%s", (to, as_id, frm))
     if cur.rowcount == 0:
         # 乐观锁：别人先改了状态，这次就该失败（不是静默覆盖）
@@ -540,61 +561,119 @@ def cmd_refund(args):
         if not r:
             raise SystemExit("订单不存在")
         oid, st, mid_merchant, iid, line_pay, sku_id, qty, order_pay, platform_disc = r
-        if st not in ("PAID", "SHIPPED", "COMPLETED", "AFTER_SALE"):
+        if st not in ("PAID", "SHIPPED", "COMPLETED", "AFTER_SALE", "PARTIAL_REFUND"):
             raise SystemExit(f"状态 {st} 不允许售后")
-        amount = money(args.amount) if args.amount else Decimal(str(line_pay))
+        as_type = getattr(args, "type", "REFUND_ONLY")
+        if as_type == "EXCHANGE":
+            # 换货不走资金：金额必须为 0。给了 --amount 说明调用方把它当退款用了。
+            if args.amount:
+                raise SystemExit("换货不产生退款金额，不要传 --amount")
+            if not args.exchange_sku:
+                raise SystemExit("换货必须指定 --exchange-sku（换成哪一件）")
+            amount = money(0)
+        else:
+            amount = money(args.amount) if args.amount else Decimal(str(line_pay))
         # 前置拦截：累计退款不得超过该行实付（R7 是事后审计，这里先挡住，别等红线报警）
         # 处理中的售后单一起算：等它退成功了再拦已经来不及（与 R8 同一口径）
-        cur.execute("""SELECT COALESCE(SUM(amount),0) FROM after_sale
-                       WHERE order_item_id=%s AND status<>'REJECTED'""", (iid,))
-        refunded = money(cur.fetchone()[0])
-        if refunded + amount > money(line_pay):
-            raise SystemExit(f"退款超限：该行实付 {money(line_pay)}，已退 {refunded}，本次 {amount} 超出 "
-                             f"{money(refunded + amount - money(line_pay))}")
+        refunded = money(0)
+        if as_type != "EXCHANGE":
+            cur.execute("""SELECT COALESCE(SUM(amount),0) FROM after_sale
+                           WHERE order_item_id=%s AND status<>'REJECTED'""", (iid,))
+            refunded = money(cur.fetchone()[0])
+            if refunded + amount > money(line_pay):
+                raise SystemExit(f"退款超限：该行实付 {money(line_pay)}，已退 {refunded}，本次 {amount} 超出 "
+                                 f"{money(refunded + amount - money(line_pay))}")
         as_no = no("A")
         # 建单落在 APPLY，然后一步一步走到 DONE（M19）。
         # 以前一步 INSERT ... status='DONE' 就完事了——那时候只关心"钱退了没有"；
         # 现在要回答"退了几天"，就必须留下过程。
         cur.execute("""INSERT INTO after_sale (after_sale_no,order_id,order_item_id,type,reason,amount,status)
-                       VALUES (%s,%s,%s,'REFUND_ONLY',%s,%s,'APPLY')""",
-                    (as_no, oid, iid, args.reason, amount))
+                       VALUES (%s,%s,%s,%s,%s,%s,'APPLY')""",
+                    (as_no, oid, iid, as_type, args.reason, amount))
         cur.execute("SELECT id FROM after_sale WHERE after_sale_no=%s", (as_no,))
         as_id = cur.fetchone()[0]
         cur.execute("""INSERT INTO after_sale_log (after_sale_id, from_status, to_status, operator, reason)
-                       VALUES (%s,'NONE','APPLY','member',%s)""", (as_id, "用户申请退款"))
-        _as_move(cur, as_id, "APPLY", "AUDITING", "merchant", "受理售后申请")
-        _as_move(cur, as_id, "AUDITING", "APPROVED", "merchant", "同意退款")
-        _as_move(cur, as_id, "APPROVED", "REFUNDING", "system", "发起渠道退款")
-        _as_move(cur, as_id, "REFUNDING", "DONE", "system", "渠道退款到账")
+                       VALUES (%s,'NONE','APPLY','member',%s)""", (as_id, "用户申请售后"))
+        # 三条支线的差别全在这张表里：走哪几站、谁在推
+        if as_type == "EXCHANGE":
+            steps = [("APPLY", "AUDITING", "merchant", "受理换货申请"),
+                     ("AUDITING", "APPROVED", "merchant", "同意换货"),
+                     ("APPROVED", "RETURNING", "merchant", "通知买家寄回原件"),
+                     ("RETURNING", "DONE", "system", "新件已发出，换货完成")]
+        elif as_type == "RETURN_REFUND":
+            steps = [("APPLY", "AUDITING", "merchant", "受理退货申请"),
+                     ("AUDITING", "APPROVED", "merchant", "同意退货退款"),
+                     ("APPROVED", "RETURNING", "merchant", "通知买家寄回"),
+                     ("RETURNING", "REFUNDING", "system", "仓库签收，发起退款"),
+                     ("REFUNDING", "DONE", "system", "渠道退款到账")]
+        else:
+            steps = [("APPLY", "AUDITING", "merchant", "受理售后申请"),
+                     ("AUDITING", "APPROVED", "merchant", "同意退款"),
+                     ("APPROVED", "REFUNDING", "system", "发起渠道退款"),
+                     ("REFUNDING", "DONE", "system", "渠道退款到账")]
+        for frm, to, op, why in steps:
+            _as_move(cur, as_id, as_type, frm, to, op, why)
         cur.execute("UPDATE after_sale SET done_at=NOW() WHERE id=%s AND status='DONE'", (as_id,))
-        cur.execute("UPDATE `order` SET status='REFUNDED' WHERE id=%s", (oid,))
-        cur.execute("INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason) VALUES (%s,%s,'REFUNDED','system',%s)",
-                    (oid, st, f"售后退款 {as_no}"))
-        cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
-                       VALUES (%s,%s,%s,'REFUND','MEMBER','OUT',%s)""", (as_no, oid, mid_merchant, amount))
-        # 修 BUG-115：退款必须冲回已收佣金，否则「钱退了、佣金照收」，商家白交。
-        # 规则：按「累计退款 / 订单实付」比例，把佣金冲到「还剩多少应收」。
-        # 用「目标值 − 当前净额」算差额，而不是乘本次退款比例——多次部分退款不会累积误差。
-        cur.execute("SELECT commission_rate FROM merchant WHERE id=%s", (mid_merchant,))
-        rate = cur.fetchone()[0]
-        full_comm = money((money(order_pay) + money(platform_disc)) * Decimal(str(rate)))
-        cur.execute("""SELECT COALESCE(SUM(CASE WHEN action='COMMISSION'     THEN amount END),0)
-                            - COALESCE(SUM(CASE WHEN action='COMMISSION_REV' THEN amount END),0)
-                       FROM fund_flow WHERE order_id=%s""", (oid,))
-        net_comm = money(cur.fetchone()[0])
-        rev = money(0)
-        if net_comm > 0 and money(order_pay) > 0:
-            cur.execute("SELECT COALESCE(SUM(amount),0) FROM after_sale WHERE order_id=%s AND status<>'REJECTED'", (oid,))
-            cum = money(cur.fetchone()[0])
-            ratio = min(cum / money(order_pay), Decimal("1"))
-            target = money(full_comm * (Decimal("1") - ratio))
-            rev = money(net_comm - target)
-            if rev > 0:
-                cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
-                               VALUES (%s,%s,%s,'COMMISSION_REV','PLATFORM','OUT',%s)""",
-                            (as_no + "-REV", oid, mid_merchant, rev))
-        cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
-                    (qty, qty, sku_id))
+
+        if as_type == "EXCHANGE":
+            new_sku = args.exchange_sku
+            cur.execute("SELECT id, sku_name FROM sku WHERE id=%s", (new_sku,))
+            hit = cur.fetchone()
+            if not hit:
+                raise SystemExit(f"换货目标 SKU {new_sku} 不存在")
+            cur.execute("""INSERT INTO after_sale_exchange
+                             (after_sale_id, old_sku_id, new_sku_id, new_order_no, express_no)
+                           VALUES (%s,%s,%s,%s,%s)""",
+                        (as_id, sku_id, new_sku, args.exchange_order_no, args.express_no))
+            # 换货不动订单状态：货还是这笔订单的货，只是换了一件。
+            # 但必须留一条日志，否则"这笔订单看起来什么都没发生"。
+            cur.execute("""INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason)
+                           VALUES (%s,%s,%s,'system',%s)""",
+                        (oid, st, st, f"换货 {as_no}（SKU {sku_id} → {new_sku}）"))
+        else:
+            # 全退才算 REFUNDED，只退了一部分就是 PARTIAL_REFUND（M20）。
+            # 以前一律置 REFUNDED，于是"退 30 的单"和"全退的单"在订单表里一模一样，
+            # 同单再退款还会被"状态不允许售后"挡住——不是设计，是字段不够用。
+            cur.execute("""SELECT COUNT(*), SUM(CASE WHEN r.got >= r.pay THEN 1 ELSE 0 END)
+                           FROM (SELECT i.id, i.pay_amount AS pay,
+                                        COALESCE((SELECT SUM(a2.amount) FROM after_sale a2
+                                                  WHERE a2.order_item_id = i.id
+                                                    AND a2.status <> 'REJECTED'), 0) AS got
+                                 FROM order_item i WHERE i.order_id = %s) r""", (oid,))
+            total_lines, full_lines = cur.fetchone()
+            new_st = "REFUNDED" if int(full_lines or 0) >= int(total_lines or 0) else "PARTIAL_REFUND"
+            cur.execute("UPDATE `order` SET status=%s WHERE id=%s", (new_st, oid))
+            cur.execute("""INSERT INTO order_status_log (order_id,from_status,to_status,operator,reason)
+                           VALUES (%s,%s,%s,'system',%s)""",
+                        (oid, st, new_st, f"售后退款 {as_no}"))
+            cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
+                           VALUES (%s,%s,%s,'REFUND','MEMBER','OUT',%s)""", (as_no, oid, mid_merchant, amount))
+        rev, full_comm, cum = money(0), money(0), money(0)
+        if as_type != "EXCHANGE":
+            # 换货不冲佣金、不回补库存：钱没退，货也换了一件，
+            # 佣金该照收——这正是"换货"和"退货退款"在财务上的分界线。
+            # 修 BUG-115：退款必须冲回已收佣金，否则「钱退了、佣金照收」，商家白交。
+            # 规则：按「累计退款 / 订单实付」比例，把佣金冲到「还剩多少应收」。
+            # 用「目标值 − 当前净额」算差额，而不是乘本次退款比例——多次部分退款不会累积误差。
+            cur.execute("SELECT commission_rate FROM merchant WHERE id=%s", (mid_merchant,))
+            rate = cur.fetchone()[0]
+            full_comm = money((money(order_pay) + money(platform_disc)) * Decimal(str(rate)))
+            cur.execute("""SELECT COALESCE(SUM(CASE WHEN action='COMMISSION'     THEN amount END),0)
+                                - COALESCE(SUM(CASE WHEN action='COMMISSION_REV' THEN amount END),0)
+                           FROM fund_flow WHERE order_id=%s""", (oid,))
+            net_comm = money(cur.fetchone()[0])
+            if net_comm > 0 and money(order_pay) > 0:
+                cur.execute("SELECT COALESCE(SUM(amount),0) FROM after_sale WHERE order_id=%s AND status<>'REJECTED'", (oid,))
+                cum = money(cur.fetchone()[0])
+                ratio = min(cum / money(order_pay), Decimal("1"))
+                target = money(full_comm * (Decimal("1") - ratio))
+                rev = money(net_comm - target)
+                if rev > 0:
+                    cur.execute("""INSERT INTO fund_flow (biz_no,order_id,merchant_id,action,wallet,direction,amount)
+                                   VALUES (%s,%s,%s,'COMMISSION_REV','PLATFORM','OUT',%s)""",
+                                (as_no + "-REV", oid, mid_merchant, rev))
+            cur.execute("UPDATE sku SET stock=stock+%s, locked_stock=GREATEST(locked_stock-%s,0) WHERE id=%s",
+                        (qty, qty, sku_id))
         c.commit()
         # 业务打点：售后退款（M18）。规矩与支付完全一样——commit 之后写、
         # 事件号从售后单号派生（EV-REFUND_APPLY-<as_no>）、会话继承下单会话。
@@ -616,12 +695,20 @@ def cmd_refund(args):
                 c2.close()
         except Exception:
             sess, mid_member = None, None
+        # 事件类型仍然是 refund_apply（不新开 exchange_apply）：
+        # M18 踩过"加了新埋点忘让 R9 认识它"的坑，这次把类型细分放进 props——
+        # 事件类型是"售后申请"的宽口径，具体是三类的哪一类，读 props 里的 after_sale_type。
         _track_biz("refund_apply", as_no, session_id=sess, member_id=mid_member,
                    sku_id=sku_id, page="refund",
-                   props={"order_no": args.order_no, "amount": str(amount), "reason": args.reason})
-        print(f"✔ 售后完成：{as_no}  退款 {amount}  库存回补 {qty} 件  SKU {sku_id}")
-        if rev > 0:
-            print(f"  佣金冲回 {rev}（该单佣金全额 {full_comm}，累计退款占实付 {(cum/money(order_pay)):.2%}）")
+                   props={"order_no": args.order_no, "amount": str(amount),
+                          "reason": args.reason, "after_sale_type": as_type})
+        if as_type == "EXCHANGE":
+            print(f"✔ 换货完成：{as_no}  SKU {sku_id} → {args.exchange_sku}  "
+                  f"金额 0（不动资金、不冲佣金、不回补库存）")
+        else:
+            print(f"✔ 售后完成：{as_no}  {as_type}  退款 {amount}  库存回补 {qty} 件  SKU {sku_id}")
+            if rev > 0:
+                print(f"  佣金冲回 {rev}（该单佣金全额 {full_comm}，累计退款占实付 {(cum/money(order_pay)):.2%}）")
     finally:
         c.close()
 
@@ -776,6 +863,7 @@ def cmd_check(args):
     _run_sql_file("14-mch-apply.sql", strict=True)
     _run_sql_file("15-paygate.sql", strict=True)
     _run_sql_file("16-after-sale.sql", strict=True)
+    _run_sql_file("17-after-sale-branches.sql", strict=True)
     _run_sql_file("03-checks.sql")
 
 
@@ -851,6 +939,13 @@ def main():
     s.add_argument("--order-no", required=True)
     s.add_argument("--reason", default="不想要了")
     s.add_argument("--amount", type=float, default=None)
+    s.add_argument("--type", default="REFUND_ONLY",
+                   choices=["REFUND_ONLY", "RETURN_REFUND", "EXCHANGE"],
+                   help="REFUND_ONLY=仅退款 RETURN_REFUND=退货退款 EXCHANGE=换货")
+    s.add_argument("--exchange-sku", type=int, default=None,
+                   help="换货必填：换成哪个 SKU（EXCHANGE 专用）")
+    s.add_argument("--exchange-order-no", default=None, help="换货生成的新订单号（可选）")
+    s.add_argument("--express-no", default=None, help="买家寄回的物流单号（可选）")
     s.set_defaults(func=cmd_refund)
 
     sub.add_parser("dash").set_defaults(func=cmd_dash)

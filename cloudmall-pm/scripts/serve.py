@@ -377,7 +377,19 @@ def api_board():
     slog = _one("""SELECT COUNT(*) AS done,
                           ROUND(AVG(TIMESTAMPDIFF(MINUTE, created_at, done_at))/60, 2) AS avg_hours
                    FROM after_sale WHERE status='DONE'""")
+    as_types = _many("""SELECT a.type AS kind, COUNT(*) AS cnt,
+                               ROUND(SUM(CASE WHEN a.type='EXCHANGE' THEN 0 ELSE a.amount END),2) AS refund
+                        FROM after_sale a GROUP BY a.type ORDER BY cnt DESC""")
+    partial = _one("""SELECT COUNT(DISTINCT o.id) AS orders,
+                             ROUND(SUM(o.pay_amount),2) AS paid,
+                             ROUND(SUM(o.pay_amount) - COALESCE(SUM(r.got),0),2) AS remaining
+                      FROM `order` o
+                      LEFT JOIN (SELECT order_id, SUM(amount) AS got FROM after_sale
+                                 WHERE status<>'REJECTED' GROUP BY order_id) r ON r.order_id=o.id
+                      WHERE o.status='PARTIAL_REFUND'""")
     return {
+        "as_types": [{k: _num(v) for k, v in r.items()} for r in as_types],
+        "partial": {k: _num(v) for k, v in (partial or {}).items()},
         "gmv": {k: _num(v) for k, v in gmv.items()},
         "funnel": {k: int(_num(v) or 0) for k, v in (funnel or {}).items()},
         "cover": {k: int(_num(v) or 0) for k, v in (cover or {}).items()},
@@ -414,7 +426,7 @@ def main():
     print("· 补表：08-events.sql / 10-idempotency.sql")
     _ensure_sql("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql",
                 "12-cps.sql", "13-reconcile.sql",
-                "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql")
+                "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql", "17-after-sale-branches.sql")
     if not os.path.exists(WEB):
         raise SystemExit(f"页面文件不存在：{WEB}")
 

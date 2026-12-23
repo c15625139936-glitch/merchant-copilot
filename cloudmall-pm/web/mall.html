@@ -100,6 +100,14 @@ async function renderBoard() {
     h += `<div class="row"><span>漏斗（访问→详情→加购→下单→支付）</span><span>${f.a||0} → ${f.b||0} → ${f.c||0} → ${f.d||0} → ${f.e||0}</span></div>`;
     h += `<div class="row"><span>支付埋点覆盖率</span><span>${pct(c.with_event||0, c.paid_orders||0)}%（${c.with_event||0}/${c.paid_orders||0}）</span></div>`;
     h += `<div class="row"><span>已退款 / 平均到账时长</span><span>¥${fmt(g.refund_amt||0)} · ${(d.after_sale||{}).avg_hours||0} 小时（${(d.after_sale||{}).done||0} 单）</span></div>`;
+    if ((d.as_types||[]).length) {
+      h += `<div class="muted" style="margin-top:10px">售后三类（换货不产生退款金额）</div>`;
+      h += d.as_types.map(r => `<div class="row"><span>${r.kind}</span><span>${r.cnt} 单 · 退款 ¥${fmt(r.refund||0)}</span></div>`).join("");
+    }
+    const pa = d.partial || {};
+    if (pa.orders) {
+      h += `<div class="row"><span>部分退款（还会再来的单）</span><span>${pa.orders} 单 · 实付 ¥${fmt(pa.paid||0)} · <b>剩余可退 ¥${fmt(pa.remaining||0)}</b></span></div>`;
+    }
     h += `<div class="muted" style="margin-top:10px">渠道成交额（unknown = 会话没有首个来源）</div>`;
     h += (d.channel||[]).map(r => `<div class="row"><span>${r.source}</span><span>${r.pays} 单 · ¥${fmt(r.amount||0)}</span></div>`).join("") || `<div class="empty">还没有支付事件</div>`;
     if ((d.unknown_why||[]).length) {

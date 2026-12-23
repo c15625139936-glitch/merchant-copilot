@@ -62,7 +62,7 @@ SELECT * FROM (
            SUM(CASE WHEN action='REFUND'   AND direction='OUT' THEN amount END) AS refunded
     FROM fund_flow GROUP BY order_id
   ) f ON f.order_id = o.id
-  WHERE o.status IN ('PAID','SHIPPED','COMPLETED','REFUNDED','AFTER_SALE')
+  WHERE o.status IN ('PAID','SHIPPED','COMPLETED','REFUNDED','AFTER_SALE','PARTIAL_REFUND')
 ) t
 WHERE t.`仍冻结余额` > 0.005 AND t.status NOT IN ('PAID','SHIPPED');
 
@@ -71,6 +71,8 @@ SELECT '=== R6b 佣金对账：佣金应 = 应收 × 抽佣比例 ×（1 − 退
 --   ① 少收：佣金按 pay_amount 算（漏了平台补贴）→ 实际 < 应收
 --   ② 多收：退款了但没冲回佣金 → 实际 > 应收
 -- 「实际」= COMMISSION − COMMISSION_REV（反向流水只挂新账，不改旧流水）
+-- M20 提醒：新增 PARTIAL_REFUND 状态后，下面的 WHERE 必须同步带上它——
+-- 否则「部分退款」的单会从佣金对账里整批消失，而那正是最容易算错佣金的一类。
 SELECT * FROM (
   SELECT o.order_no, o.pay_amount, o.platform_discount AS `平台承担`,
          COALESCE((SELECT SUM(a.amount) FROM after_sale a
@@ -83,7 +85,7 @@ SELECT * FROM (
          COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='COMMISSION'), 0)
          - COALESCE((SELECT SUM(amount) FROM fund_flow f WHERE f.order_id = o.id AND f.action='COMMISSION_REV'), 0) AS `实际净佣金`
   FROM `order` o JOIN merchant m ON m.id = o.merchant_id
-  WHERE o.status IN ('COMPLETED','REFUNDED','AFTER_SALE')
+  WHERE o.status IN ('COMPLETED','REFUNDED','AFTER_SALE','PARTIAL_REFUND')
 ) t
 WHERE ABS(t.`实际净佣金` - t.`应收佣金`) > 0.005;
 
@@ -751,21 +753,31 @@ SELECT ROUND(
 FROM (SELECT 1 AS x) z
 HAVING `差额` <> 0;
 
-SELECT '=== R35 售后迁移必须在白名单（日志里不许有野路子）===' AS red_line;
+SELECT '=== R35 售后迁移必须在「该类型自己的」白名单里 ===' AS red_line;
 -- 与 R23（进件迁移白名单）同一套思路：状态字段谁都能 UPDATE，
 -- 唯一能证明"只走了该走的路"的东西，是一条条日志。
--- 白名单写两处（mall.AS_TRANSITIONS 和这里）是刻意的：
--- 代码说"只能这样走"，断言说"你确实只这样走了"。
-SELECT l.after_sale_id AS `售后ID`, l.from_status AS `从`, l.to_status AS `到`,
-       l.operator AS `操作方`, l.ts AS `时间`
+-- M20 把它升级成按 type 分叉：只看 from/to 的话，"换货单走到 REFUNDING"
+-- 也能全绿——而换货进了 REFUNDING 就会写一条 REFUND，账上凭空多一笔退款。
+-- 白名单不看业务类型，等于允许了错的行为。
+SELECT l.after_sale_id AS `售后ID`, a.type AS `售后类型`,
+       l.from_status AS `从`, l.to_status AS `到`, l.operator AS `操作方`, l.ts AS `时间`
 FROM after_sale_log l
+JOIN after_sale a ON a.id = l.after_sale_id
 WHERE NOT (
-      (l.from_status = 'NONE'      AND l.to_status = 'APPLY')      -- 出生那一行
-   OR (l.from_status = 'APPLY'     AND l.to_status IN ('AUDITING','CLOSED'))
-   OR (l.from_status = 'AUDITING'  AND l.to_status IN ('APPROVED','REJECTED'))
-   OR (l.from_status = 'APPROVED'  AND l.to_status IN ('RETURNING','REFUNDING'))
-   OR (l.from_status = 'RETURNING' AND l.to_status = 'REFUNDING')
-   OR (l.from_status = 'REFUNDING' AND l.to_status IN ('DONE','CLOSED'))
+      (l.from_status = 'NONE' AND l.to_status = 'APPLY')                       -- 出生那一行，三类都一样
+   OR (a.type = 'REFUND_ONLY'  AND l.from_status = 'APPLY'     AND l.to_status IN ('AUDITING','CLOSED'))
+   OR (a.type = 'REFUND_ONLY'  AND l.from_status = 'AUDITING'  AND l.to_status IN ('APPROVED','REJECTED'))
+   OR (a.type = 'REFUND_ONLY'  AND l.from_status = 'APPROVED'  AND l.to_status = 'REFUNDING')
+   OR (a.type = 'REFUND_ONLY'  AND l.from_status = 'REFUNDING' AND l.to_status IN ('DONE','CLOSED'))
+   OR (a.type = 'RETURN_REFUND' AND l.from_status = 'APPLY'     AND l.to_status IN ('AUDITING','CLOSED'))
+   OR (a.type = 'RETURN_REFUND' AND l.from_status = 'AUDITING'  AND l.to_status IN ('APPROVED','REJECTED'))
+   OR (a.type = 'RETURN_REFUND' AND l.from_status = 'APPROVED'  AND l.to_status = 'RETURNING')
+   OR (a.type = 'RETURN_REFUND' AND l.from_status = 'RETURNING' AND l.to_status IN ('REFUNDING','CLOSED'))
+   OR (a.type = 'RETURN_REFUND' AND l.from_status = 'REFUNDING' AND l.to_status IN ('DONE','CLOSED'))
+   OR (a.type = 'EXCHANGE'      AND l.from_status = 'APPLY'     AND l.to_status IN ('AUDITING','CLOSED'))
+   OR (a.type = 'EXCHANGE'      AND l.from_status = 'AUDITING'  AND l.to_status IN ('APPROVED','REJECTED'))
+   OR (a.type = 'EXCHANGE'      AND l.from_status = 'APPROVED'  AND l.to_status = 'RETURNING')
+   OR (a.type = 'EXCHANGE'      AND l.from_status = 'RETURNING' AND l.to_status IN ('DONE','CLOSED'))
 );
 
 SELECT '=== R36 状态与完成时间必须一致（DONE 才有 done_at）===' AS red_line;
@@ -820,3 +832,67 @@ JOIN v_funnel_session f ON f.session_id = e.session_id
 WHERE e.event_type = 'pay_success' AND f.first_source = 'unknown'
 GROUP BY `写入方`
 ORDER BY `成交额` DESC;
+
+SELECT '=== R38 换货不得产生退款流水：那不是退款，是替换 ===' AS red_line;
+-- 换货和退货退款在财务上是两件事：钱没退，货换了一件，佣金照收。
+-- 一旦换货单写了 REFUND 流水，账上会多出一笔"平台退给会员"的支出，
+-- 而会员实际一分钱没收到——对账时会变成一笔永远对不上的差异。
+SELECT a.after_sale_no AS `换货单`, a.status AS `状态`,
+       f.action AS `资金动作`, f.amount AS `金额`
+FROM after_sale a
+JOIN fund_flow f ON f.biz_no = a.after_sale_no
+WHERE a.type = 'EXCHANGE' AND f.action IN ('REFUND', 'COMMISSION_REV');
+
+SELECT '=== R39 order.status=REFUNDED 必须是「全部行都退满」 ===' AS red_line;
+-- M20 起部分退款单独记 PARTIAL_REFUND。如果一张单只退了一行却被标成
+-- REFUNDED，那么"同单还能不能再退"就失去了判断依据——而 R8 只算金额不超，
+-- 拦不住"状态说退完了、其实还有行没退"。
+-- 判据：该单每一行的累计退款（剔除 REJECTED）都要 >= 该行实付。
+SELECT o.order_no AS `订单`, o.status AS `状态`,
+       ROUND(SUM(i.pay_amount), 2) AS `实付合计`,
+       ROUND(SUM(COALESCE((SELECT SUM(a.amount) FROM after_sale a
+                            WHERE a.order_item_id = i.id
+                              AND a.status <> 'REJECTED'), 0)), 2) AS `已退合计`
+FROM `order` o
+JOIN order_item i ON i.order_id = o.id
+WHERE o.status = 'REFUNDED'
+GROUP BY o.id, o.order_no, o.status
+HAVING SUM(CASE WHEN COALESCE((SELECT SUM(a.amount) FROM after_sale a
+                                WHERE a.order_item_id = i.id
+                                  AND a.status <> 'REJECTED'), 0) >= i.pay_amount
+                 THEN 0 ELSE 1 END) > 0;
+
+SELECT '=== R40 PARTIAL_REFUND 必须真的退过一部分（不是随手标的状态）===' AS red_line;
+-- 反向的一致性：状态说有部分退款，账上却一分没退，说明状态被手工改过，
+-- 或者退款流程中途失败却没回滚状态。两种都会让"还能退多少"算错。
+SELECT o.order_no AS `订单`, o.status AS `状态`,
+       ROUND(COALESCE(SUM(a.amount), 0), 2) AS `已退`
+FROM `order` o
+LEFT JOIN after_sale a ON a.order_id = o.id AND a.status <> 'REJECTED'
+WHERE o.status = 'PARTIAL_REFUND'
+GROUP BY o.id, o.order_no, o.status
+HAVING COALESCE(SUM(a.amount), 0) <= 0;
+
+SELECT '=== B24 售后类型分布：三类各多少单、多久办完 ===' AS dashboard;
+-- 三类走的站数不同（仅退款 4 站、退货退款 5 站、换货 4 站但不经资金），
+-- 放在一起看平均时长是没有意义的——所以按类型分开算。
+SELECT a.type                                                          AS `类型`,
+       COUNT(*)                                                        AS `单数`,
+       ROUND(SUM(CASE WHEN a.type = 'EXCHANGE' THEN 0 ELSE a.amount END), 2) AS `退款金额`,
+       ROUND(AVG(CASE WHEN a.status = 'DONE'
+                      THEN TIMESTAMPDIFF(MINUTE, a.created_at, a.done_at) / 60 END), 2) AS `平均小时`
+FROM after_sale a
+GROUP BY a.type
+ORDER BY `单数` DESC;
+
+SELECT '=== B25 部分退款监控：还有多少没退完 ===' AS dashboard;
+-- 商家最想知道的两个数：有多少单只退了一部分（还会再来找），
+-- 以及这些单里还剩多少钱没退（最坏情况要准备多少现金）。
+SELECT COUNT(DISTINCT o.id)                                          AS `部分退款订单`,
+       COUNT(DISTINCT o.member_id)                                   AS `涉及会员`,
+       ROUND(SUM(o.pay_amount), 2)                                   AS `这些单实付`,
+       ROUND(SUM(o.pay_amount) - COALESCE(SUM(r.got), 0), 2)         AS `剩余可退`
+FROM `order` o
+LEFT JOIN (SELECT order_id, SUM(amount) AS got FROM after_sale
+           WHERE status <> 'REJECTED' GROUP BY order_id) r ON r.order_id = o.id
+WHERE o.status = 'PARTIAL_REFUND';

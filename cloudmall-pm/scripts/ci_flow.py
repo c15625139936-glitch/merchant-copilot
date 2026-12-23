@@ -227,6 +227,18 @@ def main():
     # ③ 部分退款：验证佣金冲回（R6b 双向守）
     run("refund", "--order-no", brand_order, "--amount", "50", "--reason", "尺码不合适")
 
+    # ③b 退货退款：多一段 RETURNING（等买家寄回），五站白名单开始真的被走一遍。
+    #     不给 --amount = 按该行实付全退，于是这单会走到 REFUNDED——
+    #     R39（REFUNDED 必须全部行退满）才有东西可判，否则它永远空转。
+    o_ret = orders_of(pay2)[0]
+    run("refund", "--order-no", o_ret, "--type", "RETURN_REFUND", "--reason", "面料不符")
+
+    # ③c 换货：全程不碰资金（R38 判"换货不得有退款流水"）。
+    #     换货目标 SKU 必须真存在——不存在就该当场失败，而不是写一条指向空气的记录。
+    o_ex = orders_of(pay2)[1]
+    run("refund", "--order-no", o_ex, "--type", "EXCHANGE", "--exchange-sku", "4",
+        "--reason", "颜色不喜欢，换一件")
+
     # ④ 埋点幂等：同一个 event_no 报两次，第二次必须被唯一索引挡掉
     #    （这条链路的意义：前端重试、刷新、双发都不该把漏斗灌成两倍）
     run_track("report", "--type", "page_view", "--session", sid,

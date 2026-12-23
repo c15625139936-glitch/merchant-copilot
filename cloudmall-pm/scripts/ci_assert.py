@@ -100,7 +100,7 @@ def ensure_tables(cur):
     import mall
     for name in ("08-events.sql", "10-idempotency.sql", "11-groupbuy.sql",
                  "12-cps.sql", "13-reconcile.sql",
-                 "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql"):
+                 "14-mch-apply.sql", "15-paygate.sql", "16-after-sale.sql", "17-after-sale-branches.sql"):
         text = io.open(os.path.join(ROOT, "sql", name), encoding="utf-8").read()
         for st in mall._split_sql(text):
             cur.execute(st)

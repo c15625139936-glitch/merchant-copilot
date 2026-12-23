@@ -679,3 +679,13 @@ SELECT
   (SELECT COUNT(*) FROM event_log WHERE event_type = 'order_submit')             AS `下单事件`,
   (SELECT COUNT(*) FROM event_log WHERE event_type = 'pay_success')              AS `支付事件`,
   (SELECT COUNT(*) FROM event_log WHERE session_id LIKE 'SYN%')                  AS `合成会话事件`;
+
+SELECT '=== R32 有落地页就必须有来源：unknown 里不许混进真实浏览 ===' AS red_line;
+-- M17 把"没有前端埋点的成交"标成 unknown（以前塞进 direct，把 direct 的转化率抬成假的）。
+-- 但 unknown 只该装"后端自己写的事件"（S-BIZ-<pay_no>，没有落地页）。
+-- 如果某个 unknown 会话居然有 page_view，说明前端埋点把 utm/source 丢了——
+-- 那是采集端的问题，比归因不准更严重：它会让所有渠道报告一起失真。
+SELECT session_id AS `会话`, first_source AS `首次来源`, has_pv AS `有落地页`,
+       has_paid AS `有支付`, started_at AS `开始时间`
+FROM v_funnel_session
+WHERE first_source = 'unknown' AND has_pv = 1;

@@ -20,7 +20,10 @@ SELECT
   MAX(event_type = 'checkout')        AS has_checkout,
   MAX(event_type = 'order_submit')    AS has_order,
   MAX(event_type = 'pay_success')     AS has_paid,
-  SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(source, 'direct') ORDER BY ts, id), ',', 1) AS first_source,
+  -- M18：无来源的会话不再算成 direct。COALESCE(source,'direct') 会把后端直接写的事件
+  -- （S-BIZ-<pay_no>，压根没有前端）也算成"用户直接访问"，于是 direct 的转化率被
+  -- 6 笔来路不明的成交抬到 23%——那个数是假的。不知道来源就叫 unknown，单独一行。
+  SUBSTRING_INDEX(GROUP_CONCAT(COALESCE(source, 'unknown') ORDER BY ts, id), ',', 1) AS first_source,
   MIN(ts)                             AS started_at
 FROM event_log
 GROUP BY session_id;
@@ -85,7 +88,7 @@ GROUP BY sku_id
 ORDER BY `详情UV` DESC
 LIMIT 10;
 
-SELECT '=== B13 渠道归因：同一会话只算一次（首次来源）===' AS dashboard;
+SELECT '=== B13 渠道归因：同一会话只算一次（首次来源；unknown = 没有前端埋点的成交）===' AS dashboard;
 
 SELECT
   first_source                         AS `来源`,

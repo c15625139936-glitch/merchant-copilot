@@ -481,6 +481,15 @@ def api_board():
                             (SELECT COUNT(*) FROM `order`)        AS orders,
                             (SELECT COUNT(*) FROM event_log)      AS events,
                             (SELECT COUNT(*) FROM sku)            AS sku""")
+    # M25：同一格两个口径。B11 数会话，B30 并排给出"单数"——
+    # 一个人同一次访问点三单，⑤ 的会话是 1、单是 3。只给会话，读者会误读成"只有一个人来付款"。
+    dual = _one("""SELECT
+        (SELECT COUNT(*) FROM v_funnel_session WHERE has_pay_click) AS sess_click,
+        (SELECT COUNT(DISTINCT biz_no) FROM event_log
+          WHERE event_type='pay_click' AND biz_no IS NOT NULL) AS bill_click,
+        (SELECT COUNT(*) FROM v_funnel_session WHERE has_pay_click AND has_paid) AS sess_paid,
+        (SELECT COUNT(DISTINCT biz_no) FROM event_log
+          WHERE event_type='pay_success' AND biz_no IS NOT NULL) AS bill_paid""")
     traffic = _one("""SELECT COUNT(*) AS pv, COUNT(DISTINCT session_id) AS uv
                         FROM event_log WHERE event_type='page_view'""")
     # M24：把这一屏的数落一行快照（按分钟去重）。趋势从此有了"昨天那个点"。
@@ -504,6 +513,7 @@ def api_board():
         "gmv": {k: _num(v) for k, v in gmv.items()},
         "funnel": {k: int(_num(v) or 0) for k, v in (funnel or {}).items()},
         "paypage": {k: _num(v) for k, v in (paypage or {}).items()},
+        "dual": {k: int(_num(v) or 0) for k, v in (dual or {}).items()},
         "cover": {k: int(_num(v) or 0) for k, v in (cover or {}).items()},
         "session_link": [{k: _num(v) for k, v in r.items()} for r in session_link],
         "channel": [{k: _num(v) for k, v in r.items()} for r in channel],

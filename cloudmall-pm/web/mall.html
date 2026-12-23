@@ -116,6 +116,11 @@ async function renderBoard() {
       const rate = (Number(pp.gave_up) / Number(pp.arrived) * 100);
       h += `<div class="row"><span>支付页三结局（到达 ${pp.arrived}：成功 ${pp.paid} / 通道失败 ${pp.failed || 0} / 真放弃 ${pp.gave_up || 0}${pp.arrived < 30 ? " · 样本不足" : ""}）</span><span>真放弃 ${rate.toFixed(2)}%</span></div>`;
     }
+    // M25：会话 vs 单。两个数并排站，读者不用猜"⑤=1 是不是只有一个人"。
+    const du = d.dual || {};
+    if (du.sess_click || du.bill_click) {
+      h += `<div class="row"><span>同一格两个口径（人 / 单）</span><span>⑤ ${du.sess_click || 0} 会话 / ${du.bill_click || 0} 单 · ⑥ ${du.sess_paid || 0} / ${du.bill_paid || 0}</span></div>`;
+    }
     // M24：快照趋势。第一行没有"上一行"，Δ 一定显示 "—"，别读成 0。
     const tr = d.trend || [];
     if (tr.length) {
@@ -171,11 +176,32 @@ async function renderBoard() {
 }
 document.getElementById("boardRefresh").onclick = renderBoard;
 renderBoard();
+// ---------- 会话：30 分钟滑窗（M25） ----------
+// 原来这个 id 生成一次就**永不更换**，等于把一个人一辈子的行为压成一个会话。
+// 后果是漏斗长期偏小、新老客分不开、归因只在第一次生效——你手点三单，⑤ 只有一个会话。
+// 现在按"访问"切：距上次活动超过 30 分钟就换新 id，否则沿用。
+// 关键取舍：**只在页面加载时决定，页面内绝不换** —— 否则一次下单会被劈到两个会话里，
+// 支付比收入账时找不到来源，比"会话偏长"坏得多。
 const SID = (() => {
-  let s = localStorage.getItem("cm_sid");
-  if (!s) { s = "S" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); localStorage.setItem("cm_sid", s); }
-  return s;
+  const KEY = "cm_sid", TTL = 30 * 60 * 1000, now = Date.now();
+  let o = null;
+  try { o = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { o = null; }
+  // 兼容旧格式：老版本存的是一个裸字符串
+  if (typeof o === "string") o = { id: o, ts: 0 };
+  if (!o || !o.id || now - (o.ts || 0) > TTL) {
+    o = { id: "S" + now.toString(36) + Math.random().toString(36).slice(2, 7), ts: now };
+    console.info("[sid] 新会话", o.id);
+  }
+  localStorage.setItem(KEY, JSON.stringify(o));
+  return o.id;
 })();
+// 每次上报都刷新"最后活动时间"，否则刷新页面时会被当成新人（ts 停在打开那一刻）
+function touchSid() {
+  try {
+    const o = JSON.parse(localStorage.getItem("cm_sid") || "null") || {};
+    if (o.id === SID) { o.ts = Date.now(); localStorage.setItem("cm_sid", JSON.stringify(o)); }
+  } catch (e) { /* localStorage 不可用就算了，不影响主流程 */ }
+}
 const SRC = new URLSearchParams(location.search).get("src") || "direct";
 document.getElementById("sessionPill").textContent = "session " + SID;
 
@@ -187,6 +213,7 @@ let paidOrder = null;
 function track(type, extra = {}) {
   // 上报失败必须出声。M22.1 的教训：event_type 还是 ENUM 时，pay_click 被 MySQL 拒收，
   // 接口回 500，而这个 catch 把错误吞了 —— 页面一切正常，库里一条都没有。
+  touchSid();
   fetch(API + "/api/track", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify(Object.assign({ type, session_id: SID, source: SRC, device: "pc",

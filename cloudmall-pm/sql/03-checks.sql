@@ -1029,3 +1029,20 @@ FROM board_snapshot s
 WHERE NOT (s.f_a >= s.f_b AND s.f_b >= s.f_c AND s.f_c >= s.f_d
            AND s.f_d >= s.f_e AND s.f_e >= s.f_f)
    OR s.gmv < 0 OR s.real_gmv < 0 OR s.unknown_gmv < 0;
+
+SELECT '=== R47 会话必须会过期：同一会话的事件跨度不得超过 31 分钟 ===' AS red_line;
+-- M25。这条看着像"数据质量"，其实守的是**会话的定义**本身：
+-- 前端原来是 localStorage 生成一次永不更换，同一个人跨天跨周的行为全在一个 session 里，
+-- 于是 B11 每一格都长期偏小、"新客/老客"分不开、归因只在第一次生效。
+-- 上限 31 分钟 = 30 分钟滑窗 + 1 分钟余量（前端按 Date.now() 判，边界会有几十秒抖动）。
+-- ⚠ 上线后旧库里那些"永不换会话"的历史会红——那不是回归，是历史真的不合规。
+--   只有两种处理：重建基线库，或给一个显式的豁免期。**不要改判据。**
+SELECT e.session_id AS `会话`,
+       MIN(f.first_source) AS `来源`,
+       DATE_FORMAT(MIN(e.ts), '%m-%d %H:%i') AS `首个事件`,
+       ROUND(TIMESTAMPDIFF(SECOND, MIN(e.ts), MAX(e.ts)) / 60, 1) AS `跨度(分钟)`,
+       COUNT(*) AS `事件数`
+FROM event_log e
+JOIN v_funnel_session f ON f.session_id = e.session_id
+GROUP BY e.session_id
+HAVING TIMESTAMPDIFF(SECOND, MIN(e.ts), MAX(e.ts)) > 31 * 60;

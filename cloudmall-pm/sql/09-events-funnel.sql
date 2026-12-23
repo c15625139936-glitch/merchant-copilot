@@ -155,3 +155,17 @@ SELECT DATE_FORMAT(s.snap_at, '%m-%d %H:%i')  AS `数据时点`,
 FROM board_snapshot s
 ORDER BY s.snap_at DESC
 LIMIT 10;
+
+SELECT '=== B30 同一格两个口径：会话数 ≠ 单数（别拿一个人的多次点击当多个人）===' AS dashboard;
+-- 为什么需要这一块：B11 数的是**会话**。一个人在同一次访问里点三单，⑤ 也只 +1。
+-- 这不是 bug，是"漏斗按人算"的定义；但如果不把单数并排摆出来，
+-- 读者会以为"⑤=1 说明只有一个人来付款"，而实际上是**一个人付了三单**。
+-- 注意前三格（落地/详情/加购）没有单号 —— 浏览不产生单。
+-- 所以双口径只对 ④⑤⑥ 有意义，这也是"从哪一级开始才有单据"的天然分界。
+SELECT
+  (SELECT COUNT(*) FROM v_funnel_session WHERE has_pay_click)                     AS `⑤去支付·会话`,
+  (SELECT COUNT(DISTINCT biz_no) FROM event_log
+    WHERE event_type = 'pay_click' AND biz_no IS NOT NULL)                         AS `⑤去支付·单`,
+  (SELECT COUNT(*) FROM v_funnel_session WHERE has_pay_click AND has_paid)        AS `⑥支付·会话`,
+  (SELECT COUNT(DISTINCT biz_no) FROM event_log
+    WHERE event_type = 'pay_success' AND biz_no IS NOT NULL)                       AS `⑥支付·单`;

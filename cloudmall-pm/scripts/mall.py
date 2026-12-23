@@ -617,7 +617,9 @@ def cmd_refund(args):
 
         if as_type == "EXCHANGE":
             new_sku = args.exchange_sku
-            cur.execute("SELECT id, sku_name FROM sku WHERE id=%s", (new_sku,))
+            # 只取 id：sku 表里没有 sku_name 这个列（名字在 product 上），
+            # 多取一个不存在的列会让整条链路 1054 报错——CI 上就是这么红的。
+            cur.execute("SELECT id FROM sku WHERE id=%s", (new_sku,))
             hit = cur.fetchone()
             if not hit:
                 raise SystemExit(f"换货目标 SKU {new_sku} 不存在")
